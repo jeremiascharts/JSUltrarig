@@ -1,0 +1,13 @@
+/target/
+*.bin
+*.xip
+*.exe
+*.dll
+*.log
+*.flash
+*.zip
+*.tgz
+/config/
+/logs/
+/vendor/fm1-*/
+/tests/hwdsp/
