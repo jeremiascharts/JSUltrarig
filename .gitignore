@@ -11,3 +11,6 @@
 /logs/
 /vendor/fm1-*/
 /tests/hwdsp/
+
+*.fwsc
+a141pub*_app.json

@@ -7,7 +7,7 @@ version="0.6.1"
 license="MIT"
 [package]
 name="js-ultrarig-virtual"
-version="0.1.0"
+version="0.2.0"
 edition="2021"
 [dependencies]
 fm1-soc={path="vendor/fm1-soc"}

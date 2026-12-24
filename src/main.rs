@@ -8,57 +8,8 @@ use fm1_soc::{
     machine::{Machine, Options},
     RAM_BASE, XIP_BASE,
 };
-use sha2::{Digest, Sha256};
-use std::{fs, path::Path, time::Instant};
-const HASH: &str = "4ac3d8e719af9d454d3d7795b784972fb8cf9cf905d9ef09ba4089e5cc6f6ab9";
-const SIZE: usize = 640 * 1024;
-fn identify(b: &[u8]) -> Result<(), String> {
-    if b.len() != SIZE {
-        return Err(format!(
-            "Tamaño incorrecto ({}). Se requieren {} bytes para Tank-G V2 alpha 14.1.",
-            b.len(),
-            SIZE
-        ));
-    }
-    let actual = format!("{:x}", Sha256::digest(b));
-    if actual != HASH {
-        return Err(format!(
-            "Imagen desconocida. No se ejecutó. SHA-256 {actual}"
-        ));
-    }
-    Ok(())
-}
-fn probe(p: &Path) -> Result<String, String> {
-    if fs::metadata(p).map_err(|e| e.to_string())?.len() != SIZE as u64 {
-        return Err("Selecciona a141pub_g_app.bin de 655360 bytes.".into());
-    }
-    let b = fs::read(p).map_err(|e| e.to_string())?;
-    identify(&b)?;
-    let options = Options {
-        mhz: 396,
-        ..Default::default()
-    };
-    let pkg = match Machine::from_package(&b, None, &options) {
-        Ok(_) => "Reconocido, falta validar la placa".to_owned(),
-        Err(e) => format!("Rechazado por el lector de paquetes ({e})"),
-    };
-    let mut m = Machine::from_image(
-        b,
-        XIP_BASE,
-        &Options {
-            mhz: 396,
-            ..Default::default()
-        },
-    );
-    let status = match m.run(4096) {
-        Err(e) if e.contains("UnknownInstruction") => {
-            "Instrucción desconocida al decodificar el primer bloque.".into()
-        }
-        Err(e) => e,
-        Ok(_) => "Se alcanzó el límite de la prueba, sin confirmar el arranque.".into(),
-    };
-    Ok(format!("Tank-G V2  ·  UltraRig Alpha 14.1\nSHA-256 verificado   {HASH}\nPartición de aplicación de 640 KiB, no es una captura de la placa completa.\n{pkg}\n\nPrueba directa desde el primer byte como XIP, sin cargador.\n{status}\nPC {:#010x}   |   Instrucciones {}   |   Medios búferes de salida {}\nArranque de UltraRig sin confirmar. Audio de firmware deshabilitado.",m.cpu.pc,m.cpu.insn_count,m.soc.periph.audio_halves))
-}
+mod boot;
+use std::{path::Path, time::Instant};
 fn bench() -> Result<String, String> {
     let mut code = vec![0xd5, 0xec, 0x10, 0x2e, 0x61, 0xff, 0x20, 0x20, 0xfb, 0xff];
     code.resize(512, 0);
@@ -119,7 +70,10 @@ fn suite() -> Result<String, String> {
 fn main() {
     let arg = std::env::args_os().nth(1);
     let r = if let Some(p) = arg {
-        probe(Path::new(&p))
+        boot::probe(
+            Path::new(&p),
+            std::env::args_os().nth(2).as_deref().map(Path::new),
+        )
     } else {
         suite()
     };
@@ -151,12 +105,21 @@ mod panel {
     ) {
         let result = std::panic::catch_unwind(|| match op {
             0 => suite(),
-            1 => probe(Path::new(&OsString::from_wide(std::slice::from_raw_parts(
-                path, len,
-            )))),
+            1 => {
+                let raw = std::slice::from_raw_parts(path, len);
+                let mut names = raw.split(|u| *u == 0);
+                let first = OsString::from_wide(names.next().unwrap_or_default());
+                let second = names.next().map(OsString::from_wide);
+                boot::probe(Path::new(&first), second.as_deref().map(Path::new))
+            }
+            5 => {
+                boot::reset();
+                Ok(String::new())
+            }
             2 => Ok(asio::list().join("\n")),
             3 => asio::check(i as usize, c, n),
             4 => {
+                boot::cancel();
                 asio::cancel();
                 Ok(String::new())
             }
@@ -182,32 +145,11 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
-    fn empty() {
-        assert!(identify(&[]).is_err())
-    }
-    #[test]
-    fn wrong_build() {
-        assert!(identify(&vec![0; SIZE]).is_err())
-    }
-    #[test]
-    fn io() {
-        assert!(probe(Path::new("no-existe.bin")).is_err())
-    }
-    #[test]
     fn core() {
         bench().unwrap();
     }
     #[test]
     fn double_buffer() {
         dma_check().unwrap();
-    }
-    #[test]
-    fn official_if_supplied() {
-        if let Some(p) = std::env::var_os("UR141") {
-            let log = probe(Path::new(&p)).unwrap();
-            assert!(log.contains("SHA-256 verificado"));
-            assert!(log.contains("Instrucción desconocida"));
-            assert!(log.contains("Instrucciones 0   |   Medios búferes de salida 0"));
-        }
     }
 }

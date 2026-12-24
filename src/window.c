@@ -9,11 +9,12 @@
 #include <stdio.h>
 #include <wchar.h>
 extern void execute(int, const WCHAR *, size_t, int, int, int, WCHAR *, size_t);
-static HWND win, report, driver, channel, frames, midi, live, run, stop, probe, bench;
+static HWND win, report, driver, channel, frames, midi, live, run, stop, probe, bench, compare;
 static HFONT font, title, small;
 static HBRUSH paper;
 static HMIDIIN port;
-static wchar_t path[32768], reply[8192];
+static wchar_t path[65536], reply[8192];
+static size_t pathLength;
 static int busy, dev, ch, block, task;
 static const int sizes[] = {0, 32, 64, 128, 256, 512, 1024};
 static HWND add(PCWSTR cls, PCWSTR text, int id, int x, int y, int w, int h, DWORD style, HFONT f) {
@@ -45,16 +46,17 @@ static void show(PCWSTR text) {
 static void state(int b) {
     busy = b;
     EnableWindow(probe, !b);
+    EnableWindow(compare, !b);
     EnableWindow(bench, !b);
     EnableWindow(run, !b && selected(driver) >= 0);
-    EnableWindow(stop, b && task == 3);
+    EnableWindow(stop, b && (task == 1 || task == 3));
     EnableWindow(driver, !b);
     EnableWindow(frames, !b);
     EnableWindow(channel, !b);
 }
 static unsigned __stdcall worker(void *unused) {
     (void)unused;
-    execute(task, path, wcslen(path), dev, ch, block, reply, 8192);
+    execute(task, path, pathLength, dev, ch, block, reply, 8192);
     PostMessage(win, WM_APP + 5, 0, 0);
     return 0;
 }
@@ -67,6 +69,11 @@ static void begin(int op) {
     int ix = selected(frames);
     block = ix < 0 ? 0 : sizes[ix];
     state(1);
+    if (op == 1) {
+        WCHAR dummy[2];
+        execute(5, NULL, 0, 0, 0, 0, dummy, 2);
+        show(L"Ejecutando pruebas de arranque en memoria. Pulsa Parar para cancelar.");
+    }
     if (op == 3)
         show(L"ASIO   /   Toca durante cinco segundos. Midiendo nivel y tiempos de entrada.");
     uintptr_t thread = _beginthreadex(NULL, 8388608, worker, NULL, 0, NULL);
@@ -97,12 +104,13 @@ static void init(void) {
     small = CreateFont(-14, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                        L"Segoe UI");
     add(L"STATIC", L"JS UltraRig Virtual", 0, 24, 16, 380, 40, 0, title);
-    label(L"LABORATORIO   /   0.1.0    ·    WINDOWS x64", 423, 25, 308);
+    label(L"LABORATORIO   /   0.2.0    ·    WINDOWS x64", 423, 25, 308);
     label(L"Pruebas de compatibilidad   ·   Sin audio procesado    /    Tank-G V2   ·   Alpha 14.1",
           24, 59, 675);
-    bench = button(L"Probar núcleo y DMA", 10, 24, 89, 205);
-    probe = button(L"Abrir firmware .bin…", 11, 242, 89, 217);
-    button(L"Guardar informe…", 12, 472, 89, 224);
+    bench = button(L"Núcleo y DMA", 10, 24, 89, 140);
+    probe = button(L"Abrir .fwsc o .bin…", 11, 174, 89, 166);
+    compare = button(L"Comparar V099", 15, 350, 89, 155);
+    button(L"Guardar informe…", 12, 515, 89, 181);
     label(L"Controlador ASIO", 24, 143, 265);
     label(L"Entrada", 310, 143, 87);
     label(L"Búfer", 407, 143, 104);
@@ -154,13 +162,14 @@ static void init(void) {
     GlobalMemoryStatusEx(&mem);
     WCHAR host[380];
     swprintf(host, 380,
-             L"%ls   ·   %.1f GiB de RAM total\r\nPrueba el núcleo o selecciona a141pub_g_app.bin "
-             L"del paquete oficial.",
+             L"%ls   ·   %.1f GiB de RAM total\r\nComparar V099 requiere el .bin de Alpha 14.1 y el .fwsc "
+             L"de fábrica de la Tank-G V2.",
              cpu, (double)mem.ullTotalPhys / 1073741824.);
     show(host);
     state(0);
 }
-static void fileDialog(int save) {
+static void fileDialog(int mode) {
+    const int save = mode == 1;
     WCHAR file[32768] = L"";
     OPENFILENAME of = {0};
     of.lStructSize = sizeof(of);
@@ -170,11 +179,25 @@ static void fileDialog(int save) {
     of.Flags =
         OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (!save) {
-        of.lpstrFilter = L"UltraRig (*.bin)\0*.bin\0\0";
-        if (GetOpenFileName(&of)) {
-            wcscpy(path, file);
-            begin(1);
+        of.lpstrFilter = mode == 2 ? L"UltraRig (*.bin)\0*.bin\0\0"
+                                  : L"Firmware (*.fwsc, *.bin)\0*.fwsc;*.bin\0\0";
+        of.lpstrTitle = mode == 2 ? L"1 de 2 · UltraRig Alpha 14.1 V2 (a141pub_g_app.bin)"
+                                 : L"Abrir FM-1 V015, Tank-G V099 o UltraRig Alpha 14.1";
+        if (!GetOpenFileName(&of))
+            return;
+        wcscpy(path, file);
+        pathLength = wcslen(path);
+        if (mode == 2) {
+            file[0] = 0;
+            of.lpstrTitle = L"2 de 2 · Firmware oficial de la Tank-G V2 (TANK-Gv2.fwsc V099)";
+            of.lpstrFilter = L"M-VAVE (*.fwsc)\0*.fwsc\0\0";
+            if (!GetOpenFileName(&of))
+                return;
+            // Two NUL-separated UTF-16 paths. Each dialog allows 32767 characters.
+            wcscpy(path + pathLength + 1, file);
+            pathLength += 1 + wcslen(file);
         }
+        begin(1);
         return;
     }
     wcscpy(file, L"JSUltraRig-informe.txt");
@@ -256,6 +279,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case 11:
             if (!busy)
                 fileDialog(0);
+            break;
+        case 15:
+            if (!busy)
+                fileDialog(2);
             break;
         case 12:
             fileDialog(1);

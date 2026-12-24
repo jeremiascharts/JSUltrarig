@@ -1,20 +1,28 @@
-# JS UltraRig Virtual · 0.1.0
+# JS UltraRig Virtual · 0.2.0
 
 **Diagnóstico portátil para Windows 11 x64. El firmware UltraRig Alpha 14.1 aún no arranca.** La aplicación no procesa el instrumento ni activa salidas. Es un proyecto independiente y privado para evaluar si se puede ejecutar el firmware auténtico de una Tank-G V2 sin pedalera en un Acer Intel con unos 8 GB de RAM y una M-Audio AIR 192.
 
-## Prueba realizada con el archivo oficial
+## Qué cambió en 0.2.0
 
-Usé la [publicación Alpha 14.1](https://github.com/manuaguirre9/ultrarig/releases/tag/alpha14.1) y elegí la variante Tank-G V2 para el primer ensayo. El manifiesto identifica el JieLi AC791N a 396 MHz y una flash de 1 MiB. El archivo de aplicación ocupa el intervalo de flash [0x4000, 0xA4000). El comienzo de ese intervalo no determina por sí solo dónde debe empezar a ejecutar la CPU.
+El nuevo cargador permite comparar el estado de arranque del FM-1, el firmware de fábrica de la Tank-G V2 y la partición de UltraRig. Cada ensayo usa una máquina nueva, primero con intérprete y después con JIT solicitado. [El registro completo](RESULTADOS.txt) contiene los contadores, la dirección final y las huellas de los archivos. Podrás consultar los resultados sin ejecutar el programa ni disponer de ninguno de los firmwares.
 
-| Comprobación | Resultado |
-| --- | --- |
-| Archivo | a141pub_g_app.bin, 655 360 bytes |
-| SHA-256 del archivo | 4ac3d8e719af9d454d3d7795b784972fb8cf9cf905d9ef09ba4089e5cc6f6ab9 |
-| SHA-256 del paquete de Linux analizado | 0443fa2cb591df2ed7c834d14eff08586ba71d0ea8ede7587a95a0b0e5ef28e0 |
-| Lector de actualizaciones de FM-1 | Rechaza la partición porque espera un paquete .fwsc |
-| Prueba de ejecución directa | Carga del primer byte en la base XIP del emulador sin cargador. Instrucción desconocida, PC 0x02000000, cero instrucciones completadas y cero entregas de audio |
+| Imagen | Desde el inicio de la ventana XIP | Sólo con la entrada de fábrica | Entrada y estado de arranque de referencia |
+| --- | --- | --- | --- |
+| FM-1 V015 | 0 instrucciones | 260 reinicios, sin DMA | Dos núcleos, 16 mitades de búfer y 2.048 valores PCM |
+| Tank-G V2 V099 | 0 instrucciones | 254 reinicios, sin DMA | 99.997.015 instrucciones de CPU0, 1.212.479 de CPU1, 0 reinicios, sin DMA observado |
+| UltraRig Alpha 14.1 V2 | 0 instrucciones | 3 instrucciones, error de decodificación | 3 instrucciones, mismo error en 0x02000126, sin CPU1 ni DMA |
 
-El último ensayo comprueba una hipótesis concreta. Todavía se desconoce el estado de entrada que espera la aplicación. El resultado no permite atribuir la causa a una instrucción ausente, a la potencia del Acer ni a una incompatibilidad definitiva. Tampoco permite medir cuántos efectos soportaría.
+Los dos paquetes de fábrica declaran la misma entrada en esta versión del lector. Se usó la de V099 como hipótesis para UltraRig. La partición publicada para UltraRig ocupa 655.360 bytes en el intervalo de flash [0x4000, 0xA4000). El programa verifica su identidad y la copia sin cambios a la memoria virtual. No genera un firmware combinado en disco. La prueba compara el primer byte de la ventana de ejecución, la entrada de referencia y la preparación del emulador a partir del paquete de fábrica. Las imágenes de fábrica pasan por el lector oficial del proyecto fm1-emu. La partición suelta de UltraRig carece de esa envoltura.
+
+El perfil de prueba usa 240 MHz para FM-1 y 396 MHz para Tank-G, tomando como referencia el manifiesto de UltraRig. No es una medición de la frecuencia del firmware V099. Se mantienen los periféricos virtuales del FM-1. El modelo no reproduce una Tank-G completa ni ejecuta su ROM de arranque. Cada corrida solicita como máximo 2.000 tandas de 50.000 instrucciones del núcleo principal. Puede terminar antes por un error, por cancelación o al detectar el segundo núcleo activo y al menos 16 mitades de DMA con datos PCM. La actividad de DMA no garantiza una señal audible. Tampoco se descarta que la Tank-G use otro periférico de audio.
+
+**Conclusión experimental.** Recuperar el estado de fábrica cambió la ejecución de los dos controles. Aplicarlo a UltraRig no superó el fallo. Tres instrucciones contabilizadas podrían corresponder a datos interpretados como código. El JIT no alcanzó a compilar ninguna de ellas. El resultado no determina la causa del fallo y no permite calcular el rendimiento del Acer.
+
+### Archivos verificados por tamaño y SHA-256
+
+- [FM-1 V015 del SDK de M-VAVE](https://github.com/m-vave/fm1_open/blob/b108106635303cba1303393f4bb7e387c41e5ded/sdk/firmware/FM-1_015.fwsc), control de referencia.
+- [Tank-G V2 V099 de M-VAVE](https://www.m-vave.com/download), paquete TANK-Gv2.fwsc. La versión ofrecida en el sitio puede cambiar.
+- [UltraRig Alpha 14.1](https://github.com/manuaguirre9/ultrarig/releases/tag/alpha14.1), archivo a141pub_g_app.bin de Tank-G V2. SHA-256 del paquete Linux x64 utilizado para el ensayo `0443fa2cb591df2ed7c834d14eff08586ba71d0ea8ede7587a95a0b0e5ef28e0`.
 
 ## Qué falta para tocar
 
@@ -27,8 +35,8 @@ El objetivo de rendimiento es sostener la cadena real sin cortes a 48 kHz y medi
 ## Uso opcional en el Acer al realizar las pruebas físicas
 
 1. Extrae el ZIP completo. Abre JS-UltraRig-Virtual.exe desde la carpeta. Es una compilación sin firma digital. No requiere instalar Rust, Python ni una pedalera. El programa no ejecuta el instalador de UltraRig ni escribe en una pedalera.
-2. El registro muestra el procesador y la memoria que detecta Windows. **Probar núcleo y DMA** comprueba una lectura de RAM y un salto en un bucle sintético, luego dos mitades de 64 cuadros del DMA de FM-1 con datos de prueba en memoria. Este ensayo no usa la interfaz ni mide efectos.
-3. **Abrir firmware .bin** es opcional. Sólo acepta una copia local que coincida en tamaño y SHA-256 con el archivo de la tabla. Si no dispones del archivo puedes usar todas las demás funciones. Se espera el fallo de arranque descrito arriba.
+2. El registro muestra el procesador y la memoria que detecta Windows. **Núcleo y DMA** comprueba una lectura de RAM y un salto en un bucle sintético, luego dos mitades de 64 cuadros del DMA de FM-1 con datos de prueba en memoria. Este ensayo no usa la interfaz ni mide efectos.
+3. **Abrir .fwsc o .bin** admite los dos paquetes de fábrica y la partición de UltraRig. Con el .bin solo se prueba el primer byte. **Comparar V099** pide primero el .bin de UltraRig y después TANK-Gv2.fwsc. Así se ejecutan las tres pruebas con la partición. Puedes detenerlas con **Parar**. Las demás funciones están disponibles sin firmware.
 4. Para **Medir**, usa el controlador ASIO de 64 bits del modelo exacto de AIR 192. El sufijo del modelo queda por confirmar. Conecta el instrumento a su entrada y elige el canal correspondiente. Configura 48 kHz desde el panel del fabricante. Empieza con el búfer preferido del controlador. Prueba 128 y 64 si los admite. Si la interfaz está ocupada, cierra las otras aplicaciones de audio. Si instalas un controlador nuevo, vuelve a abrir el programa.
 5. Toca durante cinco segundos. Puedes pulsar **Parar**. La aplicación lee una entrada, calcula el pico y descarta las muestras. No graba audio. Si se escucha señal directa, revisa la monitorización de la interfaz. Un pico próximo a 0 dBFS indica poco margen. Cero entregas indica que el controlador no entregó datos. El informe muestra las latencias declaradas si están disponibles y cuenta intervalos mayores al doble del período. Esos intervalos sugieren irregularidad, sin demostrar pérdida de audio. La latencia real de ida y vuelta requiere una medición física independiente.
 6. El monitor MIDI permite ver el último mensaje de canal, incluidos CC y cambios de programa. Selecciona **Desconectado** para liberar el puerto. **Guardar informe** guarda el registro en un TXT local UTF-8. El programa no envía información por red.
@@ -48,12 +56,17 @@ El ZIP queda en target. El script de preparación descarga exclusivamente las de
 
 ### Validación automatizada
 
-En Linux x64 se ejecutaron 300 pruebas del emulador y nueve del proyecto, incluida la comprobación del fallo de arranque reproducible al proporcionar el archivo oficial. Todas pasaron. Para repetirlas, señala la copia local autorizada mediante UR141. Si se omite esa variable se omite la comprobación del archivo real dentro de su prueba.
+En Linux x64 se verificaron las pruebas del emulador y del proyecto. Las tres pruebas con archivos externos están marcadas como opcionales para que el proyecto se pueda compilar y probar sin distribuir firmware. Cuando se incluyen, comprueban los resultados observados, incluido el fallo reproducible de UltraRig. Las pruebas por sí solas no certifican el procesamiento de audio.
 
 ```sh
-UR141=/ruta/a141pub_g_app.bin cargo test --locked --workspace --release
-cargo run --locked --release -- /ruta/a141pub_g_app.bin
-cargo run --locked --release
+cargo test --locked --workspace --release
+export FM1_V15=/ruta/FM-1_015.fwsc
+export TANK_V99=/ruta/TANK-Gv2.fwsc
+export UR141=/ruta/a141pub_g_app.bin
+cargo test --locked --workspace --release -- --include-ignored
+cargo run --locked --release -- "$FM1_V15"
+cargo run --locked --release -- "$TANK_V99"
+cargo run --locked --release -- "$UR141" "$TANK_V99"
 ```
 
 El ejecutable se compiló de forma cruzada y se revisaron las dependencias PE. Quedan sin probar en Windows la ventana, el JIT, los puertos MIDI y el controlador físico ASIO. No se utilizó el Mac ni se realizaron pruebas físicas.
@@ -64,4 +77,4 @@ El ejecutable se compiló de forma cruzada y se revisaron las dependencias PE. Q
 
 Consulta sugerida para el [autor](https://ultrarig.app/contact?lang=es), pendiente de envío.
 
-> Hola, estoy evaluando en privado la ejecución de UltraRig Alpha 14.1 para Tank-G V2 en un Acer con Windows y ASIO, sin pedalera. La partición de aplicación pública no arranca directamente en el modelo de FM-1. ¿Existe una interfaz de simulación autorizada o una compilación para emulador que pueda utilizar con tu permiso? Me servirían el punto de entrada, el estado inicial, los requisitos del códec y la forma admitida de conectar el editor. No necesito el código fuente ni redistribuir el firmware. Gracias.
+> Hola, estoy evaluando en privado la ejecución de UltraRig Alpha 14.1 para Tank-G V2 en un Acer con Windows y ASIO, sin pedalera. El paquete V099 de fábrica inicia ambos núcleos en fm1-emu. Con la partición de Alpha 14.1 sin cambios y el estado de referencia de V099 se detiene en la cuarta instrucción aparente, antes de inicializar audio. ¿Existe una interfaz de simulación autorizada o una compilación para emulador que pueda utilizar con tu permiso? Me servirían el punto de entrada, el estado inicial, los requisitos del códec y la forma admitida de conectar el editor. No necesito el código fuente ni redistribuir el firmware. Gracias.

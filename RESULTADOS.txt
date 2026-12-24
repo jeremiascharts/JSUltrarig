@@ -1,0 +1,83 @@
+JS UltraRig Virtual 0.2.0 | Linux x64 | Ejecución local sin interfaz física
+
+FM-1 V015 · SHA-256 verificado
+db1642b2b6fa5c2cccb11ffd13878068bb28601678d3644049f99dc40e7edb8a
+Periféricos del FM-1. Salida física desactivada.
+
+Primer byte · PC inicial 0x02000000
+Intérprete · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Sólo entrada · PC inicial 0x02000120
+Intérprete · Límite de ejecución · PC 0x02001e66
+CPU0 99472485 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 260
+JIT solicitado · Límite de ejecución · PC 0x02001e66
+CPU0 99472485 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 260
+Instrucciones JIT CPU0 86263703 · contadores y PC coinciden
+
+Con estado inicial · PC inicial 0x02000120
+Intérprete · Segundo núcleo y DMA activos · PC 0x01c04828
+CPU0 39893932 / CPU1 48416 · DMA 16 mitades · PCM 2048 valores · reinicios 1
+JIT solicitado · Segundo núcleo y DMA activos · PC 0x01c04828
+CPU0 39893932 / CPU1 48416 · DMA 16 mitades · PCM 2048 valores · reinicios 1
+Instrucciones JIT CPU0 39441938 · contadores y PC coinciden
+
+Prueba de fábrica. La actividad de DMA no verifica efectos de UltraRig.
+
+Tank-G V2 V099 · SHA-256 verificado
+7e2a77f5d6706a2acc7ea59ee73d5943ce8b022b2b99f81b8030241cfc4a5877
+Periféricos del FM-1. Salida física desactivada.
+
+Primer byte · PC inicial 0x02000000
+Intérprete · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Sólo entrada · PC inicial 0x02000120
+Intérprete · Límite de ejecución · PC 0x0200e2c4
+CPU0 99680285 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 254
+JIT solicitado · Límite de ejecución · PC 0x0200e2c4
+CPU0 99680285 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 254
+Instrucciones JIT CPU0 84523418 · contadores y PC coinciden
+
+Con estado inicial · PC inicial 0x02000120
+Intérprete · Límite de ejecución · PC 0x0200de4c
+CPU0 99997015 / CPU1 1212479 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Límite de ejecución · PC 0x0200de4c
+CPU0 99997015 / CPU1 1212479 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Instrucciones JIT CPU0 98923577 · contadores y PC coinciden
+
+Prueba de fábrica. La actividad de DMA no verifica efectos de UltraRig.
+
+UltraRig Alpha 14.1 · Tank-G V2 · SHA-256 verificado
+4ac3d8e719af9d454d3d7795b784972fb8cf9cf905d9ef09ba4089e5cc6f6ab9
+Paquete Tank-G V2 V099 verificado. Estado de arranque experimental.
+Periféricos del FM-1. Salida física desactivada.
+
+Primer byte · PC inicial 0x02000000
+Intérprete · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Sólo entrada · PC inicial 0x02000120
+Intérprete · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Con estado inicial · PC inicial 0x02000120
+Intérprete · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Arranque de UltraRig sin confirmar. No hay procesamiento de guitarra.

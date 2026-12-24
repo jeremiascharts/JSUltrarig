@@ -38,6 +38,7 @@ archive = out / f"JS-UltraRig-Virtual-{version}-win64.zip"
 entries = {
     "JS-UltraRig-Virtual.exe": exe,
     "README.md": root / "README.md",
+    "RESULTADOS.txt": root / "RESULTADOS.txt",
     "licenses/fm1-emu/LICENSE": root / "vendor/LICENSE",
 }
 for package in meta["packages"]:

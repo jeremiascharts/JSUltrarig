@@ -1,0 +1,322 @@
+// Offline boot experiments. Each run owns a fresh machine. These profiles
+// identify exact releases, never infer a board from an arbitrary file name.
+use fm1_soc::{
+    machine::{Machine, Options},
+    XIP_BASE,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    fmt::Write,
+    fs::File,
+    io::Read,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+const APP: usize = 0x4000;
+const END: usize = 0xa4000;
+const APP_LEN: usize = END - APP;
+const SLICE: u32 = 50_000;
+const SLICES: u32 = 2000;
+const HALF_GOAL: u64 = 16;
+static CANCEL: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
+pub fn cancel() {
+    CANCEL.store(true, Ordering::Release);
+}
+#[cfg(windows)]
+pub fn reset() {
+    CANCEL.store(false, Ordering::Release);
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum Kind {
+    Fm,
+    Tank,
+    Ultra,
+}
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Fm => "FM-1 V015",
+            Self::Tank => "Tank-G V2 V099",
+            Self::Ultra => "UltraRig Alpha 14.1 · Tank-G V2",
+        }
+    }
+    fn size(self) -> usize {
+        match self {
+            Self::Fm => 699956,
+            Self::Tank => 529460,
+            Self::Ultra => APP_LEN,
+        }
+    }
+    fn digest(self) -> &'static str {
+        match self {
+            Self::Fm => "db1642b2b6fa5c2cccb11ffd13878068bb28601678d3644049f99dc40e7edb8a",
+            Self::Tank => "7e2a77f5d6706a2acc7ea59ee73d5943ce8b022b2b99f81b8030241cfc4a5877",
+            Self::Ultra => "4ac3d8e719af9d454d3d7795b784972fb8cf9cf905d9ef09ba4089e5cc6f6ab9",
+        }
+    }
+}
+struct Image {
+    kind: Kind,
+    data: Vec<u8>,
+}
+impl Image {
+    fn load(path: &Path) -> Result<Self, String> {
+        let file = File::open(path).map_err(|e| e.to_string())?;
+        let meta = file.metadata().map_err(|e| e.to_string())?;
+        if !meta.is_file() {
+            return Err("Se requiere un archivo normal.".into());
+        }
+        let kind = [Kind::Fm, Kind::Tank, Kind::Ultra]
+            .into_iter()
+            .find(|k| k.size() as u64 == meta.len())
+            .ok_or("Tamaño desconocido. Admite FM-1 V015, Tank-G V2 V099 y Alpha 14.1 V2.")?;
+        let mut data = Vec::with_capacity(kind.size());
+        file.take(kind.size() as u64 + 1)
+            .read_to_end(&mut data)
+            .map_err(|e| e.to_string())?;
+        Self::verified(kind, data)
+    }
+    fn verified(kind: Kind, data: Vec<u8>) -> Result<Self, String> {
+        if data.len() != kind.size() || format!("{:x}", Sha256::digest(&data)) != kind.digest() {
+            return Err(
+                "El archivo no coincide con una versión verificada. Ejecución cancelada.".into(),
+            );
+        }
+        Ok(Self { kind, data })
+    }
+}
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Mode {
+    Base,
+    Entry,
+    Prepared,
+}
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Base => "Primer byte",
+            Self::Entry => "Sólo entrada",
+            Self::Prepared => "Con estado inicial",
+        }
+    }
+}
+fn machine(
+    image: &Image,
+    source: Option<&Image>,
+    mode: Mode,
+    jit: bool,
+) -> Result<Machine, String> {
+    let opt = Options {
+        mhz: if image.kind == Kind::Fm { 240 } else { 396 },
+        jit,
+        ..Default::default()
+    };
+    if image.kind != Kind::Ultra {
+        let stock = fm1_soc::stock_from_package(&image.data, None)?;
+        if image.kind == Kind::Tank && stock.identity != "TANK-Gv2_099" {
+            return Err("Modelo de fábrica inesperado".into());
+        }
+        return Ok(match mode {
+            Mode::Base => Machine::from_image(stock.xip, XIP_BASE, &opt),
+            Mode::Entry => Machine::from_image(stock.xip, stock.entry, &opt),
+            Mode::Prepared => Machine::from_stock(stock, &opt),
+        });
+    }
+    if mode == Mode::Base {
+        return Ok(Machine::from_image(image.data.clone(), XIP_BASE, &opt));
+    }
+    let tank = source
+        .filter(|s| s.kind == Kind::Tank)
+        .ok_or("Falta el paquete oficial TANK-Gv2.fwsc V099 para comparar el arranque.")?;
+    let mut stock = fm1_soc::stock_from_package(&tank.data, None)?;
+    if stock.identity != "TANK-Gv2_099"
+        || stock.flash.len() != 1 << 20
+        || !(XIP_BASE..XIP_BASE + APP_LEN as u32).contains(&stock.entry)
+    {
+        return Err("La geometría o la identidad de la placa no coincide.".into());
+    }
+    // Test the factory entry as a hypothesis. The .bin is copied verbatim.
+    // No patched code, persistent image, or output from this machine is exported.
+    if mode == Mode::Entry {
+        return Ok(Machine::from_image(image.data.clone(), stock.entry, &opt));
+    }
+    stock.flash[APP..END].copy_from_slice(&image.data);
+    stock.xip = image.data.clone();
+    let m = Machine::from_stock(stock, &opt);
+    if m.soc.xip != image.data || m.soc.flash.mem[APP..END] != image.data {
+        return Err("Falló la comprobación de la copia en memoria.".into());
+    }
+    Ok(m)
+}
+#[derive(Debug, PartialEq, Eq)]
+struct Trace {
+    start: u32,
+    pc: u32,
+    cpu0: u64,
+    cpu1: u64,
+    halves: u64,
+    pcm: usize,
+    resets: u32,
+    reason: &'static str,
+}
+fn execute(mut m: Machine) -> Result<(Trace, u64), String> {
+    let start = m.cpu.pc;
+    m.cpu.profile = m.cpu.jit_on;
+    let mut reason = "Límite de ejecución";
+    for _ in 0..SLICES {
+        if CANCEL.load(Ordering::Acquire) {
+            return Err("Prueba detenida.".into());
+        }
+        if let Err(e) = m.run(SLICE) {
+            reason = if e.contains("UnknownInstruction") {
+                "Instrucción desconocida"
+            } else if e.contains("Decode") {
+                "Error de decodificación"
+            } else {
+                "CPU detenida por el emulador"
+            };
+            break;
+        }
+        if m.cpu1.as_ref().is_some_and(|c| c.insn_count > 0)
+            && m.soc.periph.audio_halves >= HALF_GOAL
+            && !m.soc.periph.audio.is_empty()
+        {
+            reason = "Segundo núcleo y DMA activos";
+            break;
+        }
+    }
+    Ok((
+        Trace {
+            start,
+            pc: m.cpu.pc,
+            cpu0: m.cpu.insn_count,
+            cpu1: m.cpu1.as_ref().map_or(0, |c| c.insn_count),
+            halves: m.soc.periph.audio_halves,
+            pcm: m.soc.periph.audio.len(),
+            resets: m.soc.resets,
+            reason,
+        },
+        m.cpu.jit_insns,
+    ))
+}
+pub fn probe(path: &Path, base: Option<&Path>) -> Result<String, String> {
+    let image = Image::load(path)?;
+    let source = base.map(Image::load).transpose()?;
+    if let Some(s) = &source {
+        if image.kind != Kind::Ultra || s.kind != Kind::Tank {
+            return Err("Selecciona primero Alpha 14.1 V2 y después la Tank-G V2 V099.".into());
+        }
+    }
+    let mut log = format!(
+        "{} · SHA-256 verificado\n{}\n",
+        image.kind.name(),
+        image.kind.digest()
+    );
+    if source.is_some() {
+        writeln!(
+            log,
+            "Paquete Tank-G V2 V099 verificado. Estado de arranque experimental."
+        )
+        .unwrap();
+    }
+    writeln!(log, "Periféricos del FM-1. Salida física desactivada.").unwrap();
+    for mode in [Mode::Base, Mode::Entry, Mode::Prepared] {
+        if image.kind == Kind::Ultra && mode != Mode::Base && source.is_none() {
+            break;
+        }
+        let (a, _) = execute(machine(&image, source.as_ref(), mode, false)?)?;
+        let (b, compiled) = execute(machine(&image, source.as_ref(), mode, true)?)?;
+        writeln!(log, "\n{} · PC inicial {:#010x}", mode.name(), a.start).unwrap();
+        for (label, t) in [("Intérprete", &a), ("JIT solicitado", &b)] {
+            writeln!(log,"{label} · {} · PC {:#010x}\nCPU0 {} / CPU1 {} · DMA {} mitades · PCM {} valores · reinicios {}",t.reason,t.pc,t.cpu0,t.cpu1,t.halves,t.pcm,t.resets).unwrap();
+        }
+        writeln!(
+            log,
+            "Instrucciones JIT CPU0 {compiled} · contadores y PC {}",
+            if a == b { "coinciden" } else { "difieren" }
+        )
+        .unwrap();
+    }
+    if image.kind == Kind::Ultra && source.is_none() {
+        log += "\nUsa «Comparar V099» para probar la entrada y el estado inicial de fábrica.\n"
+    }
+    if image.kind == Kind::Ultra {
+        log += "\nArranque de UltraRig sin confirmar. No hay procesamiento de guitarra.";
+    } else {
+        log += "\nPrueba de fábrica. La actividad de DMA no verifica efectos de UltraRig.";
+    }
+    Ok(log)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_bad_digest() {
+        for k in [Kind::Tank, Kind::Fm, Kind::Ultra] {
+            assert!(Image::verified(k, vec![0; k.size()]).is_err())
+        }
+    }
+    #[test]
+    fn rejects_truncation() {
+        assert!(Image::verified(Kind::Ultra, vec![]).is_err())
+    }
+    #[test]
+    fn missing() {
+        assert!(probe(Path::new("no-existe.bin"), None).is_err())
+    }
+    fn input(key: &str) -> Image {
+        Image::load(Path::new(&std::env::var_os(key).expect(key))).unwrap()
+    }
+    fn pair(image: &Image, source: Option<&Image>, mode: Mode) -> Trace {
+        let (a, _) = execute(machine(image, source, mode, false).unwrap()).unwrap();
+        let (b, compiled) = execute(machine(image, source, mode, true).unwrap()).unwrap();
+        assert_eq!(a, b);
+        if a.cpu0 > 1_000_000 {
+            assert!(compiled > 0);
+        }
+        a
+    }
+    #[test]
+    #[ignore = "requiere FM1_V15"]
+    fn fm_reference() {
+        let fm = input("FM1_V15");
+        assert_eq!(fm.kind, Kind::Fm);
+        assert_eq!(pair(&fm, None, Mode::Base).cpu0, 0);
+        assert_eq!(pair(&fm, None, Mode::Entry).halves, 0);
+        let t = pair(&fm, None, Mode::Prepared);
+        assert!(t.cpu1 > 0 && t.halves >= 16 && t.pcm > 0);
+    }
+    #[test]
+    #[ignore = "requiere TANK_V99"]
+    fn tank_reference() {
+        let t = input("TANK_V99");
+        assert_eq!(t.kind, Kind::Tank);
+        assert_eq!(pair(&t, None, Mode::Base).cpu0, 0);
+        let direct = pair(&t, None, Mode::Entry);
+        assert!(direct.resets > 0 && direct.cpu1 == 0);
+        let a = pair(&t, None, Mode::Prepared);
+        assert_eq!(a.resets, 0);
+        assert!(a.cpu1 > 0 && a.cpu0 > 1_000_000);
+    }
+    #[test]
+    #[ignore = "requiere UR141 y TANK_V99"]
+    fn ultra_comparison() {
+        let u = input("UR141");
+        let t = input("TANK_V99");
+        assert_eq!(u.kind, Kind::Ultra);
+        assert!(machine(&u, None, Mode::Prepared, false).is_err());
+        assert_eq!(pair(&u, None, Mode::Base).cpu0, 0);
+        let a = pair(&u, Some(&t), Mode::Entry);
+        let b = pair(&u, Some(&t), Mode::Prepared);
+        assert_eq!(a.start, b.start);
+        assert_eq!(a.cpu0, 3);
+        assert_eq!(a, b);
+        assert_eq!(b.pc, 0x02000126);
+        assert_eq!(b.reason, "Instrucción desconocida");
+        assert_eq!(b.halves, 0);
+        assert_eq!(b.cpu1, 0);
+    }
+}
