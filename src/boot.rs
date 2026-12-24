@@ -162,7 +162,41 @@ struct Trace {
     resets: u32,
     reason: &'static str,
 }
-fn execute(mut m: Machine) -> Result<(Trace, u64), String> {
+#[derive(Debug, Default, PartialEq, Eq, Clone)]
+struct Sample {
+    cpu0: (u32, u64, [u32; 16]),
+    cpu1: Option<(u32, u64, [u32; 16])>,
+    dma: (u64, usize),
+    resets: u32,
+}
+fn compare(a: &[Sample], b: &[Sample]) -> String {
+    for (i, (x, y)) in a.iter().zip(b).enumerate() {
+        if x != y {
+            let field = if x.cpu0 != y.cpu0 {
+                "CPU0"
+            } else if x.cpu1 != y.cpu1 {
+                "CPU1"
+            } else if x.dma != y.dma {
+                "DMA/PCM"
+            } else {
+                "reinicios"
+            };
+            return format!(
+                "Primera diferencia observada en tanda {} · {} · PC CPU0 {:#010x} / {:#010x}",
+                i + 1,
+                field,
+                x.cpu0.0,
+                y.cpu0.0
+            );
+        }
+    }
+    if a.len() != b.len() {
+        return format!("Duración distinta desde tanda {}", a.len().min(b.len()) + 1);
+    }
+    format!("{} controles de CPU, DMA y reinicios coinciden.", a.len())
+}
+fn execute(mut m: Machine) -> Result<(Trace, u64, Vec<Sample>), String> {
+    let mut checkpoints = Vec::with_capacity(SLICES as usize);
     let start = m.cpu.pc;
     m.cpu.profile = m.cpu.jit_on;
     let mut reason = "Límite de ejecución";
@@ -170,7 +204,14 @@ fn execute(mut m: Machine) -> Result<(Trace, u64), String> {
         if CANCEL.load(Ordering::Acquire) {
             return Err("Prueba detenida.".into());
         }
-        if let Err(e) = m.run(SLICE) {
+        let result = m.run(SLICE);
+        checkpoints.push(Sample {
+            cpu0: (m.cpu.pc, m.cpu.insn_count, m.cpu.regs),
+            cpu1: m.cpu1.as_ref().map(|c| (c.pc, c.insn_count, c.regs)),
+            dma: (m.soc.periph.audio_halves, m.soc.periph.audio.len()),
+            resets: m.soc.resets,
+        });
+        if let Err(e) = result {
             reason = if e.contains("UnknownInstruction") {
                 "Instrucción desconocida"
             } else if e.contains("Decode") {
@@ -200,6 +241,7 @@ fn execute(mut m: Machine) -> Result<(Trace, u64), String> {
             reason,
         },
         m.cpu.jit_insns,
+        checkpoints,
     ))
 }
 pub fn probe(path: &Path, base: Option<&Path>) -> Result<String, String> {
@@ -227,9 +269,10 @@ pub fn probe(path: &Path, base: Option<&Path>) -> Result<String, String> {
         if image.kind == Kind::Ultra && mode != Mode::Base && source.is_none() {
             break;
         }
-        let (a, _) = execute(machine(&image, source.as_ref(), mode, false)?)?;
-        let (b, compiled) = execute(machine(&image, source.as_ref(), mode, true)?)?;
+        let (a, _, left) = execute(machine(&image, source.as_ref(), mode, false)?)?;
+        let (b, compiled, right) = execute(machine(&image, source.as_ref(), mode, true)?)?;
         writeln!(log, "\n{} · PC inicial {:#010x}", mode.name(), a.start).unwrap();
+        writeln!(log, "{}", compare(&left, &right)).unwrap();
         for (label, t) in [("Intérprete", &a), ("JIT solicitado", &b)] {
             writeln!(log,"{label} · {} · PC {:#010x}\nCPU0 {} / CPU1 {} · DMA {} mitades · PCM {} valores · reinicios {}",t.reason,t.pc,t.cpu0,t.cpu1,t.halves,t.pcm,t.resets).unwrap();
         }
@@ -267,12 +310,22 @@ mod tests {
     fn missing() {
         assert!(probe(Path::new("no-existe.bin"), None).is_err())
     }
+    #[test]
+    fn compare_transient() {
+        let a = vec![Sample::default(); 3];
+        let mut b = a.clone();
+        b[1].cpu0.2[4] = 42;
+        assert!(compare(&a, &b).contains("tanda 2 · CPU0"));
+        assert!(compare(&a, &a[..1]).contains("desde tanda 2"));
+        assert!(compare(&a, &a).contains("3 controles"));
+    }
     fn input(key: &str) -> Image {
         Image::load(Path::new(&std::env::var_os(key).expect(key))).unwrap()
     }
     fn pair(image: &Image, source: Option<&Image>, mode: Mode) -> Trace {
-        let (a, _) = execute(machine(image, source, mode, false).unwrap()).unwrap();
-        let (b, compiled) = execute(machine(image, source, mode, true).unwrap()).unwrap();
+        let (a, _, left) = execute(machine(image, source, mode, false).unwrap()).unwrap();
+        let (b, compiled, right) = execute(machine(image, source, mode, true).unwrap()).unwrap();
+        assert!(left == right, "{}", compare(&left, &right));
         assert_eq!(a, b);
         if a.cpu0 > 1_000_000 {
             assert!(compiled > 0);

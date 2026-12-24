@@ -1,4 +1,4 @@
-// Short, input-only measurement. Never forward the dry signal as processed output.
+// Input metering and opt-in dry diagnostics, isolated from guest execution.
 use azo::{
     driver::{Driver, Metadata},
     dto::ChannelId,
@@ -16,12 +16,20 @@ static MAX_GAP_NS: AtomicUsize = AtomicUsize::new(0);
 static GAPS: AtomicUsize = AtomicUsize::new(0);
 static FRAMES: AtomicUsize = AtomicUsize::new(0);
 static KIND: AtomicUsize = AtomicUsize::new(0);
-static PTR: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+static PTR: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 static INVALID: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static OUT: AtomicUsize = AtomicUsize::new(0);
+static CLIPS: AtomicUsize = AtomicUsize::new(0);
+static BAD: AtomicUsize = AtomicUsize::new(0);
+static SLOW: AtomicUsize = AtomicUsize::new(0);
+static MAX_NS: AtomicUsize = AtomicUsize::new(0);
+pub fn reset() {
+    STOP.store(false, Release)
+}
 pub fn cancel() {
     STOP.store(true, Release)
 }
@@ -60,15 +68,35 @@ unsafe extern "system" fn input(idx: i32, _: Bool) {
             }
         }
     }
-    let width = match k {
-        16 => 2,
-        24 => 3,
-        32 | 124 | 132 => 4,
-        _ => return,
+    let start = std::time::Instant::now();
+    let fmt = OUT.load(Relaxed);
+    let pages = if fmt != 0 {
+        // Negotiated disjoint writable pages live through stop().
+        let output = |channel: usize| {
+            std::slice::from_raw_parts_mut(
+                PTR[2 * channel + idx as usize].load(Relaxed) as *mut u8,
+                n * crate::meter::width(fmt),
+            )
+        };
+        Some((output(1), output(2), fmt))
+    } else {
+        None
     };
-    // The negotiated channel supplies n contiguous samples until this callback returns.
-    let peak = crate::meter::peak(std::slice::from_raw_parts(p, n * width), k);
-    PEAK.fetch_max((peak * 1e7) as usize, Relaxed);
+    let stats = crate::meter::route(
+        std::slice::from_raw_parts(p, n * crate::meter::width(k)),
+        k,
+        pages,
+        CALLS.load(Relaxed) * n,
+        STOP.load(Acquire) || INVALID.load(Acquire),
+    );
+    PEAK.fetch_max((stats.peak * 1e7) as usize, Relaxed);
+    CLIPS.fetch_add(stats.clips, Relaxed);
+    BAD.fetch_add(stats.invalid, Relaxed);
+    let ns = start.elapsed().as_nanos() as usize;
+    MAX_NS.fetch_max(ns, Relaxed);
+    if ns > n * 1_000_000_000 / 48000 {
+        SLOW.fetch_add(1, Relaxed);
+    }
     CALLS.fetch_add(1, Relaxed);
 }
 unsafe extern "system" fn timing(t: *mut Time, i: i32, b: Bool) -> *mut Time {
@@ -95,9 +123,10 @@ static CALLBACKS: Callbacks = Callbacks {
     sample_rate_did_change: rate,
     asio_message: msg,
 };
-pub fn check(index: usize, ch: i32, want: i32) -> Result<String, String> {
+pub fn check(index: usize, selection: i32, want: i32, monitor: bool) -> Result<String, String> {
     let _guard = BUSY.try_lock().map_err(|_| "ASIO ocupado")?;
-    STOP.store(false, Release);
+    let ch = selection & 255;
+    let first = (selection >> 8) * 2;
     let h = Host::new();
     let all = devices();
     let meta = all.get(index).ok_or("Selecciona un controlador ASIO")?;
@@ -132,29 +161,72 @@ pub fn check(index: usize, ch: i32, want: i32) -> Result<String, String> {
         index: ch,
     };
     let info = d.channel_info(id).map_err(err)?;
-    let k = match info.sample_type {
-        SampleType::PCM_I16_LSB => 16,
-        SampleType::PCM_I24_LSB => 24,
-        SampleType::PCM_I32_LSB => 32,
-        SampleType::PCM_I32_LSB_24 => 124,
-        SampleType::PCM_F32_LSB => 132,
-        _ => return Ok(r + "Formato de entrada no admitido."),
+    let format = |ty: SampleType| match ty {
+        SampleType::PCM_I16_LSB => Ok(16),
+        SampleType::PCM_I24_LSB => Ok(24),
+        SampleType::PCM_I32_LSB => Ok(32),
+        SampleType::PCM_I32_LSB_24 => Ok(124),
+        SampleType::PCM_F32_LSB => Ok(132),
+        _ => Err("Formato ASIO no admitido."),
     };
+    let k = format(info.sample_type)?;
+    let mut ids = vec![id];
+    let mut out = 0;
+    if monitor {
+        if first < 0 || first + 1 >= count.out {
+            return Err("Selecciona un par de salidas disponible.".into());
+        }
+        for index in first..=first + 1 {
+            let port = ChannelId {
+                input: false,
+                index,
+            };
+            let details = d.channel_info(port).map_err(err)?;
+            let f = format(details.sample_type)?;
+            if out != 0 && out != f {
+                return Err("El par requiere formatos iguales.".into());
+            }
+            out = f;
+            ids.push(port);
+            r += &format!("Salida {} · {:?}\n", index + 1, details.name);
+        }
+    }
     r += &format!("Entrada {} · {:?}  |  {} muestras\n", ch + 1, info.name, n);
     INVALID.store(false, Release);
     CALLS.store(0, Relaxed);
     PEAK.store(0, Relaxed);
-    // The driver owns both input pages until stop and dispose_buffers.
-    let pages = unsafe { d.create_buffers([id], n, &raw const CALLBACKS) }
+    for counter in [&CLIPS, &BAD, &MAX_NS, &SLOW] {
+        counter.store(0, Relaxed)
+    }
+    OUT.store(out, Relaxed);
+    let expected = ids.len();
+    let pages = unsafe { d.create_buffers(ids, n, &raw const CALLBACKS) }
         .map_err(err)?
-        .next()
-        .ok_or("Sin búfer de entrada")?;
-    for (i, p) in pages.into_iter().enumerate() {
-        if p.is_null() {
-            let _ = d.dispose_buffers();
-            return Err("Página ASIO nula".into());
+        .collect::<Vec<_>>();
+    let mut spans = Vec::new();
+    if pages.len() != expected {
+        let _ = d.dispose_buffers();
+        return Err("Canales incompletos.".into());
+    }
+    for (j, page) in pages.iter().enumerate() {
+        let bytes = n as usize * crate::meter::width(if j == 0 { k } else { out });
+        for (i, &ptr) in page.iter().enumerate() {
+            let lo = ptr as usize;
+            let hi = lo.saturating_add(bytes);
+            if lo == 0 || hi - lo != bytes || spans.iter().any(|&(a, b)| lo < b && hi > a) {
+                let _ = d.dispose_buffers();
+                return Err("Páginas ASIO inválidas o superpuestas.".into());
+            }
+            spans.push((lo, hi));
+            PTR[j * 2 + i].store(lo, Relaxed);
         }
-        PTR[i].store(p as usize, Relaxed)
+    }
+    for page in pages.iter().skip(1) {
+        for &ptr in page {
+            unsafe {
+                std::ptr::write_bytes(ptr.cast::<u8>(), 0, n as usize * crate::meter::width(out))
+            }
+        }
     }
     if let Ok(lat) = d.latencies() {
         if lat.in_ >= 0 && lat.out >= 0 {
@@ -173,15 +245,16 @@ pub fn check(index: usize, ch: i32, want: i32) -> Result<String, String> {
     FRAMES.store(n as usize, Release);
     let run = d.start();
     if run.is_ok() {
-        for _ in 0..100 {
+        for _ in 0..(if monitor { 600 } else { 100 }) {
             if INVALID.load(Acquire) || STOP.load(Acquire) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50))
         }
     }
-    FRAMES.store(0, Release);
+    let cancelled = STOP.swap(true, AcqRel);
     let stop = if run.is_ok() { d.stop() } else { Ok(()) };
+    FRAMES.store(0, Release);
     let dispose = d.dispose_buffers();
     run.map_err(err)?;
     stop.map_err(err)?;
@@ -203,8 +276,12 @@ pub fn check(index: usize, ch: i32, want: i32) -> Result<String, String> {
     }
     if INVALID.load(Acquire) {
         r += "Interrumpido por cambio de configuración.\n"
-    } else if STOP.load(Acquire) {
+    } else if cancelled {
         r += "Medición detenida.\n"
+    }
+    r+=&format!("{} cuadros · {} muestras ≥ 0 dBFS · {} no finitas\nProceso máximo {:.3} ms · {} excesos de período\n",CALLS.load(Relaxed)*n as usize,CLIPS.load(Relaxed),BAD.load(Relaxed),MAX_NS.load(Relaxed) as f64/1e6,SLOW.load(Relaxed));
+    if monitor {
+        return Ok(r + "Monitor seco a −18 dB. Sin efectos ni grabación.");
     }
     Ok(r + "Sólo entrada. No se grabó audio ni se activaron las salidas.")
 }

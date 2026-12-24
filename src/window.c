@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <wchar.h>
 extern void execute(int, const WCHAR *, size_t, int, int, int, WCHAR *, size_t);
-static HWND win, report, driver, channel, frames, midi, live, run, stop, probe, bench, compare;
+static HWND win, report, driver, channel, frames, midi, live, run, stop, probe, bench, compare, dry, pair;
 static HFONT font, title, small;
 static HBRUSH paper;
 static HMIDIIN port;
@@ -49,7 +49,9 @@ static void state(int b) {
     EnableWindow(compare, !b);
     EnableWindow(bench, !b);
     EnableWindow(run, !b && selected(driver) >= 0);
-    EnableWindow(stop, b && (task == 1 || task == 3));
+    EnableWindow(stop, b && (task == 1 || task == 3 || task == 6));
+    EnableWindow(dry, !b && selected(driver)>=0);
+    EnableWindow(pair,!b);
     EnableWindow(driver, !b);
     EnableWindow(frames, !b);
     EnableWindow(channel, !b);
@@ -65,15 +67,16 @@ static void begin(int op) {
         return;
     task = op;
     dev = selected(driver);
-    ch = selected(channel);
+    ch = selected(channel) + (op == 6 ? 256 * selected(pair) : 0);
     int ix = selected(frames);
     block = ix < 0 ? 0 : sizes[ix];
     state(1);
-    if (op == 1) {
+    if (op == 1 || op == 3 || op == 6) {
         WCHAR dummy[2];
         execute(5, NULL, 0, 0, 0, 0, dummy, 2);
-        show(L"Ejecutando pruebas de arranque en memoria. Pulsa Parar para cancelar.");
+        if (op == 1) show(L"Ejecutando pruebas de arranque en memoria. Pulsa Parar para cancelar.");
     }
+    if (op == 6) show(L"Monitor seco sin efectos · 30 segundos · Parar o MIDI CC 120 para silenciar.");
     if (op == 3)
         show(L"ASIO   /   Toca durante cinco segundos. Midiendo nivel y tiempos de entrada.");
     uintptr_t thread = _beginthreadex(NULL, 8388608, worker, NULL, 0, NULL);
@@ -104,7 +107,7 @@ static void init(void) {
     small = CreateFont(-14, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                        L"Segoe UI");
     add(L"STATIC", L"JS UltraRig Virtual", 0, 24, 16, 380, 40, 0, title);
-    label(L"LABORATORIO   /   0.2.0    ·    WINDOWS x64", 423, 25, 308);
+    label(L"LABORATORIO   /   0.3.0    ·    WINDOWS x64", 423, 25, 308);
     label(L"Pruebas de compatibilidad   ·   Sin audio procesado    /    Tank-G V2   ·   Alpha 14.1",
           24, 59, 675);
     bench = button(L"Núcleo y DMA", 10, 24, 89, 140);
@@ -138,6 +141,11 @@ static void init(void) {
     SendMessage(frames, CB_SETCURSEL, 0, 0);
     run = button(L"Medir", 13, 520, 161, 83);
     stop = button(L"Parar", 14, 613, 161, 83);
+    label(L"Salidas",310,204,77);
+    pair=combo(380,201,128);
+    for(int i=1;i<=31;i+=2){swprintf(s,64,L"%d / %d",i,i+1);option(pair,s);}
+    SendMessage(pair,CB_SETCURSEL,0,0);
+    dry=button(L"Monitor seco",16,520,199,176);
     label(L"Entrada MIDI    /    monitor de mensajes", 24, 228, 366);
     midi = combo(24, 253, 273);
     option(midi, L"Desconectado");
@@ -250,6 +258,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if ((HMIDIIN)w == port) {
             WCHAR t[180];
             unsigned status = l & 255, a = (l >> 8) & 127, b = (l >> 16) & 127;
+            if (busy && task==6 && (status >> 4)==11 && a==120) cancel();
             if (status >= 0x80 && status < 0xf0) {
                 swprintf(t, 180, L"Canal %u    ·    %ls    %u    /    %u", 1 + (status & 15),
                          (status >> 4) == 11   ? L"CC"
@@ -289,6 +298,10 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
             break;
         case 13:
             begin(3);
+            break;
+        case 16:
+            if (!busy && MessageBox(h,L"Se enviará la entrada a ambas salidas elegidas durante 30 segundos, sin efectos. Baja el volumen, usa auriculares y desactiva el monitoreo directo. Evita entradas de retorno. ¿Continuar?",L"Monitor seco a -18 dB",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES)
+                begin(6);
             break;
         case 14:
             cancel();

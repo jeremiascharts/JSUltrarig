@@ -1,8 +1,16 @@
-# JS UltraRig Virtual · 0.2.0
+# JS UltraRig Virtual · 0.3.0
 
-**Diagnóstico portátil para Windows 11 x64. El firmware UltraRig Alpha 14.1 aún no arranca.** La aplicación no procesa el instrumento ni activa salidas. Es un proyecto independiente y privado para evaluar si se puede ejecutar el firmware auténtico de una Tank-G V2 sin pedalera en un Acer Intel con unos 8 GB de RAM y una M-Audio AIR 192.
+**Diagnóstico portátil para Windows 11 x64. El firmware UltraRig Alpha 14.1 aún no arranca.** Las salidas sólo se abren al confirmar el monitor seco. Es un proyecto independiente y privado para evaluar si se puede ejecutar el firmware auténtico de una Tank-G V2 sin pedalera en un Acer Intel con unos 8 GB de RAM y una M-Audio AIR 192.
 
-## Qué cambió en 0.2.0
+## Novedades de 0.3.0
+
+El informe compara PC, instrucciones y 16 registros generales por núcleo, mitades DMA, cantidad de valores PCM y reinicios al final de cada tanda de hasta 50.000 instrucciones solicitadas. Indica la primera tanda con diferencias, incluso si los contadores vuelven a coincidir después. No garantiza equivalencia entre controles ni compara toda la memoria. Los resultados de firmware de la tabla son históricos de 0.2.0.
+
+**Núcleo y DMA** añade una comprobación numérica de 25 combinaciones de formatos sin dispositivo. **Monitor seco** abre una entrada y un par estéreo a 48 kHz durante unos 30 segundos. Admite PCM little-endian de 16, 24, 32 y 24 en 32 bits y float32, con formato común en ambas salidas. Calcula el tiempo máximo del procesamiento local y cuántas veces superó el período. El informe no mide latencia acústica.
+
+Antes de confirmar, baja el volumen, usa auriculares, desactiva monitoreo directo y evita entradas de retorno. Elige entrada de instrumento y par de salida. La ganancia crece desde silencio hasta 1/8 en 20 ms. **Parar** o CC 120 en el puerto MIDI elegido detiene el monitor. Ante cambio de configuración, repite la prueba después de estabilizar el controlador. La ruta seca nunca se activa al abrir firmware. No hay guardado de audio ni reinicio automático de la escucha.
+
+## Referencias de 0.2.0
 
 El nuevo cargador permite comparar el estado de arranque del FM-1, el firmware de fábrica de la Tank-G V2 y la partición de UltraRig. Cada ensayo usa una máquina nueva, primero con intérprete y después con JIT solicitado. [El registro completo](RESULTADOS.txt) contiene los contadores, la dirección final y las huellas de los archivos. Podrás consultar los resultados sin ejecutar el programa ni disponer de ninguno de los firmwares.
 
@@ -40,6 +48,10 @@ El objetivo de rendimiento es sostener la cadena real sin cortes a 48 kHz y medi
 4. Para **Medir**, usa el controlador ASIO de 64 bits del modelo exacto de AIR 192. El sufijo del modelo queda por confirmar. Conecta el instrumento a su entrada y elige el canal correspondiente. Configura 48 kHz desde el panel del fabricante. Empieza con el búfer preferido del controlador. Prueba 128 y 64 si los admite. Si la interfaz está ocupada, cierra las otras aplicaciones de audio. Si instalas un controlador nuevo, vuelve a abrir el programa.
 5. Toca durante cinco segundos. Puedes pulsar **Parar**. La aplicación lee una entrada, calcula el pico y descarta las muestras. No graba audio. Si se escucha señal directa, revisa la monitorización de la interfaz. Un pico próximo a 0 dBFS indica poco margen. Cero entregas indica que el controlador no entregó datos. El informe muestra las latencias declaradas si están disponibles y cuenta intervalos mayores al doble del período. Esos intervalos sugieren irregularidad, sin demostrar pérdida de audio. La latencia real de ida y vuelta requiere una medición física independiente.
 6. El monitor MIDI permite ver el último mensaje de canal, incluidos CC y cambios de programa. Selecciona **Desconectado** para liberar el puerto. **Guardar informe** guarda el registro en un TXT local UTF-8. El programa no envía información por red.
+
+## Informe automático sin hardware
+
+Desde una carpeta con permiso de escritura, ejecuta en PowerShell `Start-Process .\JS-UltraRig-Virtual.exe -ArgumentList "--validate informe-01" -Wait -PassThru`. Usa una carpeta de destino nueva. Se generan report.json y report.txt con versión, huella del ejecutable, estado de las pruebas y detalle. Opcionalmente añade dentro de las comillas las rutas de la imagen y del paquete de referencia, en ese orden y sin espacios. El código 0 indica que se ejecutaron los diagnósticos, 1 indica error de prueba y 2 indica argumentos o escritura fallidos. Un bloqueo observado del firmware es un diagnóstico ejecutado. El campo ultrarig_verified permanece en false.
 
 ## Reproducir la compilación
 

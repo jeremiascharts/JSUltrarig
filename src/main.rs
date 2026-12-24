@@ -1,7 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[cfg(windows)]
 mod asio;
-#[cfg(any(windows, test))]
 mod meter;
 use fm1_core::Bus;
 use fm1_soc::{
@@ -9,6 +8,7 @@ use fm1_soc::{
     RAM_BASE, XIP_BASE,
 };
 mod boot;
+mod validate;
 use std::{path::Path, time::Instant};
 fn bench() -> Result<String, String> {
     let mut code = vec![0xd5, 0xec, 0x10, 0x2e, 0x61, 0xff, 0x20, 0x20, 0xfb, 0xff];
@@ -64,10 +64,16 @@ fn dma_check() -> Result<String, String> {
     Ok("DMA del FM-1 verificado con dos mitades de 64 cuadros.\nEl reloj y el cableado de audio de la Tank-G aún requieren validación.".into())
 }
 fn suite() -> Result<String, String> {
-    Ok(format!("{}\n\n{}", bench()?, dma_check()?))
+    Ok(format!(
+        "{}\n\n{}\n\n{}",
+        bench()?,
+        dma_check()?,
+        meter::self_test()?
+    ))
 }
 #[cfg(not(windows))]
 fn main() {
+    validate::dispatch();
     let arg = std::env::args_os().nth(1);
     let r = if let Some(p) = arg {
         boot::probe(
@@ -114,10 +120,11 @@ mod panel {
             }
             5 => {
                 boot::reset();
+                asio::reset();
                 Ok(String::new())
             }
             2 => Ok(asio::list().join("\n")),
-            3 => asio::check(i as usize, c, n),
+            3 | 6 => asio::check(i as usize, c, n, op == 6),
             4 => {
                 boot::cancel();
                 asio::cancel();
@@ -139,6 +146,7 @@ mod panel {
 }
 #[cfg(windows)]
 fn main() {
+    validate::dispatch();
     unsafe { panel::panel_main() }
 }
 #[cfg(test)]
