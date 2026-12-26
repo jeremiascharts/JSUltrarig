@@ -1,0 +1,39 @@
+UltraRig Alpha 14.1 · Tank-G V2 · SHA-256 verificado
+4ac3d8e719af9d454d3d7795b784972fb8cf9cf905d9ef09ba4089e5cc6f6ab9
+Paquete Tank-G V2 V099 verificado. Estado de arranque experimental.
+Perfil Tank-G V2 experimental · reloj supuesto 396 MHz. Salida física desactivada.
+
+Primer byte · PC inicial 0x02000000
+1 controles de CPU, DMA y reinicios coinciden.
+Intérprete · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000000
+CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Intérprete · 1 ciclos · escrituras ALNK0 0 / ALNK1 0 / DAC 0 / ADC audio 0 / SARADC 0 / temporizadores 0 / tick 0 / GPIO 0
+Accesos desconocidos 0 · primero None · MMIO JIT igual
+ · sin detalle 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Sólo entrada · PC inicial 0x02000120
+1 controles de CPU, DMA y reinicios coinciden.
+Intérprete · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Intérprete · 4 ciclos · escrituras ALNK0 0 / ALNK1 0 / DAC 0 / ADC audio 0 / SARADC 0 / temporizadores 0 / tick 0 / GPIO 0
+Accesos desconocidos 0 · primero None · MMIO JIT igual
+ · sin detalle 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Con estado inicial · PC inicial 0x02000120
+1 controles de CPU, DMA y reinicios coinciden.
+Intérprete · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+JIT solicitado · Instrucción desconocida · PC 0x02000126
+CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
+Intérprete · 4 ciclos · escrituras ALNK0 0 / ALNK1 0 / DAC 0 / ADC audio 0 / SARADC 0 / temporizadores 0 / tick 0 / GPIO 0
+Accesos desconocidos 0 · primero None · MMIO JIT igual
+ · sin detalle 0
+Instrucciones JIT CPU0 0 · contadores y PC coinciden
+
+Arranque de UltraRig sin confirmar. No hay procesamiento de guitarra.

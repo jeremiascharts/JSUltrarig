@@ -1,0 +1,3 @@
+tank.patch text eol=lf
+lab/*.sh text eol=lf
+lab/guest.hex text eol=lf

@@ -2,6 +2,8 @@
 
 Actualización del 24 de diciembre de 2026. Documento de investigación y criterios de aceptación, no declaración de funcionalidades implementadas. Mantener el proyecto privado y tomar v0.2.0 como referencia. El destino sigue siendo un Acer Intel con aproximadamente 8 GB, Windows 11 x64 y M-Audio AIR 192 (variante pendiente de confirmar). Entrega única portable, pruebas físicas en ese Acer al final, sin Mac. Prioridad de fidelidad al UltraRig Alpha 14.1 auténtico y equilibrio entre estabilidad, calidad y latencia.
 
+El [informe del 26 de diciembre](lab/README.md) actualiza los resultados del perfil experimental y la ruta de audio. Se conserva la referencia histórica a continuación.
+
 ## Evidencia que no debe perderse
 
 - [RESULTADOS.txt](RESULTADOS.txt) y [src/boot.rs](src/boot.rs) registran los experimentos ya realizados. Revisarlos antes de alterar el cargador.

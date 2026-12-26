@@ -33,6 +33,7 @@ fn run() -> std::io::Result<i32> {
     let version = env!("CARGO_PKG_VERSION");
     let mut tests = vec![
         ("cpu", crate::bench()),
+        ("wl82", crate::wl82::verify()),
         ("dma", crate::dma_check()),
         ("pcm", crate::meter::self_test()),
     ];

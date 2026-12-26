@@ -2,6 +2,10 @@
 
 **Diagnóstico portátil para Windows 11 x64. El firmware UltraRig Alpha 14.1 aún no arranca.** Las salidas sólo se abren al confirmar el monitor seco. Es un proyecto independiente y privado para evaluar si se puede ejecutar el firmware auténtico de una Tank-G V2 sin pedalera en un Acer Intel con unos 8 GB de RAM y una M-Audio AIR 192.
 
+## Estado del código de laboratorio
+
+El [ensayo WL82 del 26 de diciembre](lab/README.md) añade un perfil experimental Tank-G V2, pruebas de interrupciones y una comparación de entrada y salida con el firmware de fábrica V099. Alpha 14.1 sigue detenido antes de inicializar el audio. Los cambios están en el código fuente. El ZIP 0.3.0 anterior permanece sin cambios.
+
 ## Novedades de 0.3.0
 
 El informe compara PC, instrucciones y 16 registros generales por núcleo, mitades DMA, cantidad de valores PCM y reinicios al final de cada tanda de hasta 50.000 instrucciones solicitadas. Indica la primera tanda con diferencias, incluso si los contadores vuelven a coincidir después. No garantiza equivalencia entre controles ni compara toda la memoria. Los resultados de firmware de la tabla son históricos de 0.2.0.
@@ -64,11 +68,11 @@ cargo build --locked --release --target x86_64-pc-windows-gnu
 python package.py
 ```
 
-El ZIP queda en target. El script de preparación descarga exclusivamente las dependencias del emulador desde [fm1-emu en la revisión fijada](https://github.com/joakimeriksson/fm1-emu/tree/80943d68cb508865701e057a755be468e51d8837), comprueba cada archivo contra vendor/SHA256SUMS y rechaza conflictos locales. Cargo usa Cargo.lock. El empaquetador incluye los avisos de licencias y SHA256SUMS.txt. Para verificar el ejecutable en PowerShell usa `Get-FileHash .\JS-UltraRig-Virtual.exe -Algorithm SHA256` y compara con ese archivo.
+El ZIP queda en target. El script de preparación descarga exclusivamente las dependencias del emulador desde [fm1-emu en la revisión fijada](https://github.com/joakimeriksson/fm1-emu/tree/80943d68cb508865701e057a755be468e51d8837), comprueba cada archivo contra vendor/SHA256SUMS y rechaza conflictos locales. Requiere Git para aplicar tank.patch a las fuentes MIT del emulador y comprueba el resultado con vendor/TANK-SHA256SUMS. Cargo usa Cargo.lock. El empaquetador incluye los avisos de licencias y SHA256SUMS.txt. Para verificar el ejecutable en PowerShell usa `Get-FileHash .\JS-UltraRig-Virtual.exe -Algorithm SHA256` y compara con ese archivo.
 
 ### Validación automatizada
 
-En Linux x64 se verificaron las pruebas del emulador y del proyecto. Las tres pruebas con archivos externos están marcadas como opcionales para que el proyecto se pueda compilar y probar sin distribuir firmware. Cuando se incluyen, comprueban los resultados observados, incluido el fallo reproducible de UltraRig. Las pruebas por sí solas no certifican el procesamiento de audio.
+En Linux x64 se verificaron las pruebas del emulador y del proyecto. Las cuatro pruebas con archivos externos están marcadas como opcionales para que el proyecto se pueda compilar y probar sin distribuir firmware. Cuando se incluyen, comprueban los resultados observados, incluido el fallo reproducible de UltraRig. Las pruebas por sí solas no certifican el procesamiento de audio.
 
 ```sh
 cargo test --locked --workspace --release

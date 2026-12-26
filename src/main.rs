@@ -9,6 +9,7 @@ use fm1_soc::{
 };
 mod boot;
 mod validate;
+mod wl82;
 use std::{path::Path, time::Instant};
 fn bench() -> Result<String, String> {
     let mut code = vec![0xd5, 0xec, 0x10, 0x2e, 0x61, 0xff, 0x20, 0x20, 0xfb, 0xff];
@@ -73,6 +74,7 @@ fn suite() -> Result<String, String> {
 }
 #[cfg(not(windows))]
 fn main() {
+    lab_cli();
     validate::dispatch();
     let arg = std::env::args_os().nth(1);
     let r = if let Some(p) = arg {
@@ -146,6 +148,7 @@ mod panel {
 }
 #[cfg(windows)]
 fn main() {
+    lab_cli();
     validate::dispatch();
     unsafe { panel::panel_main() }
 }
@@ -160,4 +163,39 @@ mod tests {
     fn double_buffer() {
         dma_check().unwrap();
     }
+}
+
+fn lab_cli() {
+    let mut args = std::env::args_os().skip(1);
+    let Some(cmd) = args.next() else { return };
+    let result = if cmd == "--wl82" {
+        wl82::verify()
+    } else if cmd == "--tank-5s" || cmd == "--tank-vector" {
+        args.next()
+            .ok_or_else(|| "Falta V099".to_string())
+            .and_then(|p| {
+                boot::long(
+                    Path::new(&p),
+                    args.next()
+                        .map(|v| {
+                            v.to_string_lossy()
+                                .parse()
+                                .map_err(|_| "Demora no válida".to_string())
+                        })
+                        .transpose()?
+                        .unwrap_or(boot::ADC_US),
+                    cmd == "--tank-vector",
+                )
+            })
+    } else {
+        return;
+    };
+    match result {
+        Ok(msg) => println!("{msg}"),
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+    }
+    std::process::exit(0)
 }

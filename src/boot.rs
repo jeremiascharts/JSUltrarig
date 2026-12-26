@@ -19,6 +19,9 @@ const APP_LEN: usize = END - APP;
 const SLICE: u32 = 50_000;
 const SLICES: u32 = 2000;
 const HALF_GOAL: u64 = 16;
+// Experimental setting between the 1 and 40 us trials. Not a measured conversion time.
+pub const ADC_US: u64 = 10;
+const TANK_MHZ: u64 = 396;
 static CANCEL: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 pub fn cancel() {
@@ -109,8 +112,27 @@ fn machine(
     mode: Mode,
     jit: bool,
 ) -> Result<Machine, String> {
+    let mut m = construct(image, source, mode, jit)?;
+    if image.kind != Kind::Fm {
+        if mode != Mode::Prepared {
+            crate::wl82::board(&mut m)
+        }
+        crate::wl82::check_boot(&mut m, mode == Mode::Prepared)?;
+    }
+    Ok(m)
+}
+fn construct(
+    image: &Image,
+    source: Option<&Image>,
+    mode: Mode,
+    jit: bool,
+) -> Result<Machine, String> {
     let opt = Options {
-        mhz: if image.kind == Kind::Fm { 240 } else { 396 },
+        mhz: if image.kind == Kind::Fm {
+            240
+        } else {
+            TANK_MHZ
+        },
         jit,
         ..Default::default()
     };
@@ -160,6 +182,8 @@ struct Trace {
     halves: u64,
     pcm: usize,
     resets: u32,
+    diag: fm1_soc::TankDiag,
+    cycles: u64,
     reason: &'static str,
 }
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
@@ -200,11 +224,15 @@ fn execute(mut m: Machine) -> Result<(Trace, u64, Vec<Sample>), String> {
     let start = m.cpu.pc;
     m.cpu.profile = m.cpu.jit_on;
     let mut reason = "Límite de ejecución";
+    let mut epoch = (0, 0);
     for _ in 0..SLICES {
         if CANCEL.load(Ordering::Acquire) {
             return Err("Prueba detenida.".into());
         }
         let result = m.run(SLICE);
+        if epoch.0 != m.soc.resets {
+            epoch = (m.soc.resets, m.soc.periph.audio_halves);
+        }
         checkpoints.push(Sample {
             cpu0: (m.cpu.pc, m.cpu.insn_count, m.cpu.regs),
             cpu1: m.cpu1.as_ref().map(|c| (c.pc, c.insn_count, c.regs)),
@@ -222,7 +250,7 @@ fn execute(mut m: Machine) -> Result<(Trace, u64, Vec<Sample>), String> {
             break;
         }
         if m.cpu1.as_ref().is_some_and(|c| c.insn_count > 0)
-            && m.soc.periph.audio_halves >= HALF_GOAL
+            && m.soc.periph.audio_halves.saturating_sub(epoch.1) >= HALF_GOAL
             && !m.soc.periph.audio.is_empty()
         {
             reason = "Segundo núcleo y DMA activos";
@@ -238,12 +266,102 @@ fn execute(mut m: Machine) -> Result<(Trace, u64, Vec<Sample>), String> {
             halves: m.soc.periph.audio_halves,
             pcm: m.soc.periph.audio.len(),
             resets: m.soc.resets,
+            diag: m.soc.tank_diag,
+            cycles: m.soc.periph.cycles,
             reason,
         },
         m.cpu.jit_insns,
         checkpoints,
     ))
 }
+pub fn long(path: &Path, delay: u64, fixture: bool) -> Result<String, String> {
+    let image = Image::load(path)?;
+    if image.kind != Kind::Tank {
+        return Err("Este ensayo requiere V099.".into());
+    }
+    let mut m = machine(&image, None, Mode::Prepared, true)?;
+    if delay > 1000 {
+        return Err("SARADC fuera del rango experimental 0–1000 µs".into());
+    }
+    m.soc.periph.tank_adc_delay = delay * TANK_MHZ;
+    let mut log = format!(
+        "Tank-G V2 V099 · SARADC {delay} µs · {} · JIT · 396 MHz supuestos\n",
+        image.kind.digest()
+    );
+    let mut next = 0;
+    let mut injected = None;
+    let mut resets_at_input = 0;
+    let mut known = std::collections::BTreeMap::new();
+    for _ in 0..50_000 {
+        m.run(SLICE)?;
+        if fixture
+            && injected.is_none()
+            && m.soc.periph.cycles >= 792_000_000
+            && m.soc.periph.audio_halves > 0
+        {
+            // One finite numerical test vector after two simulated seconds.
+            injected = Some(m.soc.periph.audio.len());
+            resets_at_input = m.soc.resets;
+            for i in 0..2048u32 {
+                let x = if i == 0 { 0x10_0000 } else { (i % 257) * 4096 };
+                m.soc.tank_rx.extend([x, x]);
+            }
+        }
+        let d = &m.soc.tank_diag;
+        let cycles = m.soc.periph.cycles;
+        if cycles >= next {
+            writeln!(log,"{:.3} ms · PC {:#x} · CPU1 {} · reinicios {} · ALNK0/1 {}/{} · DAC/ADC {}/{} · DMA {} · SARADC {} · desconocidos {} · IRQ {:?}",cycles as f64/396000.,m.cpu.pc,m.cpu1.as_ref().map_or(0,|c|c.insn_count),m.soc.resets,d.alnk,d.alnk1,d.dac,d.mic,m.soc.periph.audio_halves,d.adc,d.unknown,d.irq).unwrap();
+            next += 99_000_000;
+        }
+        if cycles >= 1_980_000_000 {
+            break;
+        }
+    }
+    for a in m.soc.unknown_accesses() {
+        *known.entry((a.addr, a.is_write)).or_insert(0usize) += 1
+    }
+    if fixture {
+        let start = injected.ok_or("No hubo DMA para entregar el vector")?;
+        if !m.soc.tank_rx.is_empty() {
+            return Err("Vector incompleto".into());
+        }
+        let data = &m.soc.periph.audio;
+        if data[..start].iter().any(|&x| x != 0)
+            || data[start..].iter().all(|&x| x == 0)
+            || m.soc.tank_diag.invalid_dma > 0
+            || m.soc.resets != resets_at_input
+            || m.soc.cpu1_fault.is_some()
+        {
+            return Err(format!(
+                "{log}\nRespuesta al vector ausente, contaminada, reinicio, fallo de CPU1 o DMA inválido"
+            ));
+        }
+        writeln!(log,"Vector numérico de 4096 palabras desde {start} · no nulos antes {} / después {} · primer cambio relativo {:?}",data[..start].iter().filter(|&&v|v!=0).count(),data[start..].iter().filter(|&&v|v!=0).count(),data[start..].iter().position(|&v|v!=0)).unwrap();
+    }
+    let d = &m.soc.tank_diag;
+    writeln!(log,"Primera lectura de página cero (ciclos, dirección) {:?} · primer reinicio (ciclos, causa) {:?} · DMA inválido {} · PCM {} valores, {} distintos de cero",d.first_null,d.first_reset,d.invalid_dma,m.soc.periph.audio.len(),m.soc.periph.audio.iter().filter(|&&v|v!=0).count()).unwrap();
+    writeln!(
+        log,
+        "Primera excepción (ciclos, DBG, EMU) {:?} · primeros registros ALNK0 {:x?}",
+        m.soc.tank_diag.first_exception, m.soc.tank_diag.first_alnk
+    )
+    .unwrap();
+    writeln!(log, "Canales SARADC 0–15 · {:?}", m.soc.tank_diag.channels).unwrap();
+    writeln!(
+        log,
+        "Accesos desconocidos en ventana final de {} registros",
+        m.soc.unknown_accesses().len()
+    )
+    .unwrap();
+    for ((a, w), n) in known.into_iter().take(64) {
+        writeln!(log, "{a:#010x} {} {n}", if w { "W" } else { "R" }).unwrap()
+    }
+    if m.soc.periph.cycles < 1_980_000_000 {
+        return Err(format!("{log}\nPresupuesto agotado"));
+    }
+    Ok(log)
+}
+
 pub fn probe(path: &Path, base: Option<&Path>) -> Result<String, String> {
     let image = Image::load(path)?;
     let source = base.map(Image::load).transpose()?;
@@ -264,17 +382,55 @@ pub fn probe(path: &Path, base: Option<&Path>) -> Result<String, String> {
         )
         .unwrap();
     }
-    writeln!(log, "Periféricos del FM-1. Salida física desactivada.").unwrap();
-    for mode in [Mode::Base, Mode::Entry, Mode::Prepared] {
+    let profile = if image.kind == Kind::Fm {
+        "FM-1"
+    } else {
+        "Tank-G V2 experimental · reloj supuesto 396 MHz"
+    };
+    writeln!(log, "Perfil {profile}. Salida física desactivada.").unwrap();
+    let mut trials = vec![(Mode::Base, 0), (Mode::Entry, 0), (Mode::Prepared, 0)];
+    if image.kind == Kind::Tank {
+        trials.push((Mode::Prepared, ADC_US));
+    }
+    for (mode, us) in trials {
         if image.kind == Kind::Ultra && mode != Mode::Base && source.is_none() {
             break;
         }
-        let (a, _, left) = execute(machine(&image, source.as_ref(), mode, false)?)?;
-        let (b, compiled, right) = execute(machine(&image, source.as_ref(), mode, true)?)?;
+        let trial = |jit| {
+            let mut m = machine(&image, source.as_ref(), mode, jit)?;
+            m.soc.periph.tank_adc_delay = us * TANK_MHZ;
+            execute(m)
+        };
+        let (a, _, left) = trial(false)?;
+        let (b, compiled, right) = trial(true)?;
         writeln!(log, "\n{} · PC inicial {:#010x}", mode.name(), a.start).unwrap();
+        if image.kind == Kind::Tank {
+            writeln!(log, "Conversión SARADC simulada {us} µs").unwrap();
+        }
         writeln!(log, "{}", compare(&left, &right)).unwrap();
         for (label, t) in [("Intérprete", &a), ("JIT solicitado", &b)] {
             writeln!(log,"{label} · {} · PC {:#010x}\nCPU0 {} / CPU1 {} · DMA {} mitades · PCM {} valores · reinicios {}",t.reason,t.pc,t.cpu0,t.cpu1,t.halves,t.pcm,t.resets).unwrap();
+        }
+        if image.kind != Kind::Fm {
+            let d = &a.diag;
+            writeln!(log,"Intérprete · {} ciclos · escrituras ALNK0 {} / ALNK1 {} / DAC {} / ADC audio {} / SARADC {} / temporizadores {} / tick {} / GPIO {}",a.cycles,d.alnk,d.alnk1,d.dac,d.mic,d.adc,d.timer,d.tick,d.gpio).unwrap();
+            writeln!(
+                log,
+                "Accesos desconocidos {} · primero {:?} · MMIO JIT {}",
+                d.unknown,
+                d.first_unknown
+                    .map(|(addr, w)| format!("{addr:#010x} {}", if w { "W" } else { "R" })),
+                if a.diag == b.diag {
+                    "igual"
+                } else {
+                    "diferente"
+                }
+            )
+            .unwrap();
+            for (addr, hits) in &d.writes {
+                write!(log, "{addr:#x}×{hits} ").unwrap()
+            }
+            writeln!(log, " · sin detalle {}", d.dropped).unwrap();
         }
         writeln!(
             log,
@@ -355,8 +511,26 @@ mod tests {
         assert!(a.cpu1 > 0 && a.cpu0 > 1_000_000);
     }
     #[test]
+    #[ignore = "requiere TANK_V99"]
+    fn tank_timed_reference() {
+        let t = input("TANK_V99");
+        assert_eq!(t.kind, Kind::Tank);
+        let run = |jit| {
+            let mut m = machine(&t, None, Mode::Prepared, jit).unwrap();
+            m.soc.periph.tank_adc_delay = ADC_US * TANK_MHZ;
+            execute(m).unwrap()
+        };
+        let (a, _, l) = run(false);
+        let (b, j, r) = run(true);
+        assert!(l == r, "{}", compare(&l, &r));
+        assert_eq!(a, b);
+        assert!(j > 0 && a.cpu1 > 0 && a.halves >= 16 && a.pcm > 0 && a.resets <= 1);
+        assert_eq!(a.diag.invalid_dma, 0);
+        assert!(a.diag.irq.iter().any(|&(irq, n)| irq == 11 && n >= 15));
+    }
+    #[test]
     #[ignore = "requiere UR141 y TANK_V99"]
-    fn ultra_comparison() {
+    fn ultra_historical_stop_regression() {
         let u = input("UR141");
         let t = input("TANK_V99");
         assert_eq!(u.kind, Kind::Ultra);
@@ -371,5 +545,6 @@ mod tests {
         assert_eq!(b.reason, "Instrucción desconocida");
         assert_eq!(b.halves, 0);
         assert_eq!(b.cpu1, 0);
+        assert_eq!(b.diag, fm1_soc::TankDiag::default());
     }
 }

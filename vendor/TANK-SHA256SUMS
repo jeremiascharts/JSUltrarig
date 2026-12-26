@@ -1,0 +1,5 @@
+fcb24d06b9ab0d7c1897ce004bd08737d97ed88fc95d14c43a0828f0915d89d4  vendor/fm1-soc/src/lib.rs
+2332a16a8e479e91a0c93cffc835cec3b60266eb863a6b3fccf7bba81dbaf4a4  vendor/fm1-soc/src/machine.rs
+2a916c067531a639dee07764a22b606cf7890aaec2343bb4cd4e8ff702b77534  vendor/fm1-soc/src/periph.rs
+6d4cc734ee57ecb76c1d09a30541c369a3be874ecf99201afc0a8dd3a4605014  vendor/fm1-soc/src/fwsc.rs
+d3a3e36a03f4b4d9ac1c6bd62fe7c9cac68035dd54eeb68bdc210ffae92ac022  vendor/fm1-soc/src/script.rs
