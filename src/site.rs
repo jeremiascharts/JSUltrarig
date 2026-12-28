@@ -145,6 +145,7 @@ fn act(app: &'static App, what: &str, with: &Value) -> std::result::Result<Value
         "sound" => app.set_sound(with)?,
         "retry" => app.retry(),
         "panel" => crate::sound::asio::panel(),
+        "privacy" => crate::sound::privacy(),
         "mode" => app.set_side(text("mode") == "parallel"),
         "pedal/add" => return Ok(json!({ "id": app.add_pedal()? })),
         "pedal/remove" => app.remove_pedal(id("id"))?,

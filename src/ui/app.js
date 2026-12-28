@@ -225,7 +225,7 @@ function come(id) {
 addEventListener("message", e => {
   const id = [...frames].find(([, frame]) => frame.contentWindow === e.source)?.[0];
   if (id && e.data?.pressed) return closeMenu();
-  if (id && e.data?.full) return goOn(id);
+  if (id && e.data?.full) return goOn(id, e.data.front);
   if (!id || typeof e.data?.usable !== "boolean") return;
   if (!e.data.usable) usable.delete(id);
   else {
@@ -236,10 +236,11 @@ addEventListener("message", e => {
 });
 
 /** UltraRig takes no more blocks in this one: its chain can go on in the next. */
-function goOn(id) {
+function goOn(id, front) {
   const pedals = state.pedals, next = pedals[pedals.findIndex(p => p.id === id) + 1];
-  if (state.mode === "parallel" && pedals.length > 1 || !next && pedals.length >= state.most) return;
-  note("info", "UltraRig no admite más bloques aquí. La cadena puede seguir en otra pedalera, que la recibe en mono.", "",
+  const here = "UltraRig no admite más bloques aquí." + (front ? " Aún cabe uno al principio de la cadena." : "");
+  if (state.mode === "parallel" && pedals.length > 1 || !next && pedals.length >= state.most) return void (front && note("info", here));
+  note("info", here + " La cadena puede seguir en otra pedalera, que la recibe en mono.", "",
     next ? ["Ir a la siguiente", () => frames.has(next.id) && show(next.id)] : ["Añadir pedalera", async () => {
       if (state.mode === "parallel") await send("mode", { mode: "series" });
       $("add").onclick();
@@ -666,7 +667,14 @@ function renderHealth() {
   h.className = look;
 }
 
+let deaf = false;
+
 function render() {
+  if (deaf !== !!state.sound.deaf) { // (it stays until it is closed, with the way to where it is allowed)
+    deaf = !deaf;
+    for (const old of [...$("notes").children]) if (old.dataset.what === "privacy") old.remove();
+    if (deaf) note("error", state.sound.text, "privacy", ["Abrir Ajustes", () => send("privacy")]);
+  }
   document.documentElement.classList.toggle("daw", state.daw);
   $("bar").hidden = state.phase === "install";
   renderInstall();

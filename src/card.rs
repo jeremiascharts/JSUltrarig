@@ -1,7 +1,7 @@
 // The sound cards that the system itself plays: all of a Mac's, and in Windows those of the pedals, which
 // have no ASIO driver. `coreaudio.m` and `wasapi.c` know how they are asked, and here is when and in what
 // words. (`asio.rs` is the same for the others.)
-use super::{Choice, Has, OWN};
+use super::{Choice, Has, DEAF, OWN};
 use crate::live::{self, LINK};
 use std::{
     ffi::{c_char, c_int, CStr, CString},
@@ -266,10 +266,7 @@ fn with_a_card(
     let (mut is, has) = live::idle(&LINK, || {
         // SAFETY: a question, and a number for an answer.
         if unsafe { card_may_listen() } == 0 {
-            LINK.note(
-                "macOS no deja que JS UltraRig oiga la guitarra. Dale permiso en Ajustes del Sistema, \
-                 «Privacidad y seguridad», «Micrófono», y abre la app otra vez.",
-            );
+            return Err(DEAF.into()); // (it would only give silence)
         }
         open(choice)
     })?;

@@ -209,27 +209,31 @@
   /* UltraRig's chain has two halves, before its amplifier and after it: 10 blocks each, 16 in all,
      and the first one mono. Its editor no longer shows that amplifier and puts every block after it,
      so with 10 it says that it is full. Then the full half gives the other what it has at the border, if
-     it is mono anyway (it sounds the same there, to the last bit), and the menu that was full opens
-     again: what comes before the first amp all at once, to be dragged about, and the rest one by one.
-     With no room to make, the window is told: the chain can go on in another pedal.
-     shortcut: a stereo effect put among those first blocks is mono, and a split there has no «L / R». */
-  // (categories, and types of the others: each was measured in both halves, with every control at its ends)
-  const MONO = ["dynamics", "drive", "dist", "amp", "cab", "eq", "flanger", "phaser", "pitchpro", "envfilter",
-    "whammy", "obiwah", "reverse", "vintage", "plate", "spring", "drip"];
+     it is set to open no stereo (by the page's own rule, `stClass`: it sounds the same there, to the
+     last bit), and the menu that was full opens again: what comes before the first amp all at once, to
+     be dragged about, and the rest one by one. With no room to make, the window is told: the chain can
+     go on in another pedal.
+     shortcut: among those first blocks an effect stays mono even if its stereo is turned on later, and
+     a split there has no «L / R». */
   const room = async pressed => {
     const segs = cloneSegs(curSegs()), at = segs.findIndex(s => s.k === "amp"), { P, Q } = S.chain;
-    const types = s => s.k === "amp" ? [] : (s.k === "grp" ? [...s.A, ...s.B] : [s.id]).map(id => instOf(id).type);
-    const fits = (s, half) => s && half + types(s).length <= PIO_MAX.perBank && !s.rt?.[0] && !s.rt?.[1]
-      && types(s).every(t => MONO.includes(t) || MONO.includes(S.types[t].cat));
-    const amp = segs.findIndex(s => types(s).some(t => S.types[t].cat === "amp"));
+    const ids = s => s.k === "amp" ? [] : s.k === "grp" ? [...s.A, ...s.B] : [s.id];
+    const mono = id => ["mono", "pass"].includes(stClass(instOf(id), S.types, stV2(S.types), false));
+    const fits = (s, half) => s && half + ids(s).length <= PIO_MAX.perBank && !s.rt?.[0] && !s.rt?.[1]
+      && ids(s).every(mono);
+    const amp = segs.findIndex(s => ids(s).some(id => S.types[instOf(id).type].cat === "amp"));
     let to = at, first = P.length;
     if (!S.ampPresent && first + Q.length < PIO_MAX.total) {
       if (first >= PIO_MAX.perBank) to -= !!fits(segs[at - 1], Q.length + 1); // (or both would be full by turns)
       else while (fits(segs[to + 1], first) && (to === at || to + 1 < amp && first < PIO_MAX.total - PIO_MAX.perBank))
-        first += types(segs[++to]).length;
+        first += ids(segs[++to]).length;
     }
     const place = { t: "serial", si: to < at ? to : to + 1 };
-    if (to === at || joinsSplits(segs, "amp", place)) return parent.postMessage({ full: true }, "*");
+    if (to === at || joinsSplits(segs, "amp", place)) {
+      // (before the first block the menu puts it in the first half, if that half has any)
+      const front = !!P.length && P.length < PIO_MAX.perBank && P.length + Q.length < PIO_MAX.total;
+      return parent.postMessage({ full: true, front }, "*");
+    }
     const alike = () => [...document.querySelectorAll("#chain button")].filter(b => b.className === pressed.className);
     const which = alike().indexOf(pressed);
     closeMenu();

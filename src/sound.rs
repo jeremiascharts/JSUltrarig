@@ -6,6 +6,18 @@ use crate::live::{self, LINK};
 /// the one the app begins with: one beside the other, they howl.
 pub const OWN: &str = "Entrada y salida del Mac (usa auriculares)";
 
+/// What a card fails with when the Mac won't let the program hear: the page knows it by this.
+pub const DEAF: &str = "macOS no deja que JS UltraRig oiga la guitarra. Actívalo en Ajustes del Sistema, \
+                        «Privacidad y seguridad», «Micrófono», y abre la app otra vez.";
+
+/// Where a Mac says who may hear.
+pub fn privacy() {
+    let at = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
+    if std::process::Command::new("open").arg(at).spawn().is_err() {
+        LINK.note("No se pudieron abrir los Ajustes del Sistema.");
+    }
+}
+
 /// Channels from 0; `buffer` in frames, 0 for what the driver says.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Choice {

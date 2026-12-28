@@ -44,9 +44,11 @@ Los presets, las capturas y los ajustes quedan en la carpeta «datos», junto al
 MÁS ALLÁ DE LA MEMORIA DE LA PEDALERA
 
 El firmware de UltraRig trae sus propios topes: por pedalera, 32 presets, 15 capturas, 8 cajas y
-16 bloques por preset, con un máximo de 10 a partir del primer efecto en estéreo (coro, vibrato,
-rotary, trémolo, doubler y la mayoría de los delays y reverbs), de la división que lo lleve o de una
-división en estéreo. Su licencia no permite cambiarlo, así que la app los supera de dos formas:
+16 bloques por preset, con un máximo de 10 a partir del primer efecto que esté en estéreo, de la
+división que lo lleve o de una división en estéreo. Siempre lo están rotary, ping-pong, dual delay y
+las reverbs menos plate, spring y drip; coro, vibrato y delay, salvo que les pongas «Mono»; trémolo
+y doubler, sólo si se lo pones. Si por eso quedan 15, el aviso lo dice: el 16 entra por el «+» del
+principio. Su licencia no permite cambiar los topes, así que la app los supera de dos formas:
 
 - Bancos, todos los que quieras. Cada uno es una memoria entera: 32 presets más, con sus
   capturas y sus cajas. Haz clic en el nombre del banco, arriba a la izquierda, para crear,

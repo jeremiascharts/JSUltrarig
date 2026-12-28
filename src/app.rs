@@ -657,6 +657,7 @@ impl App {
                 "midi": set.midi,
                 "state": state,
                 "text": text,
+                "deaf": text == sound::DEAF,
                 "delay": { "total": pedal + card, "pedal": pedal, "card": card },
                 "load": s.figures.load as f64 / 100.,
                 "gaps": s.figures.gaps,
