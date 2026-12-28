@@ -16,7 +16,6 @@
   const lost = () => new DOMException("The device has been lost.", "NetworkError");
   const sleep = ms => new Promise(done => setTimeout(done, ms));
   const TRIES = 10;                    // before a program that doesn't answer is taken for closed
-  const BLANK = 1024;                  // bytes that a connection begins with, and say nothing (editor.rs)
   let since = 0;                       // which time it is that the pedal is on. 0: it is off
   let answered = null;
   const first = new Promise(done => { answered = done; });
@@ -39,8 +38,8 @@
         if (this.#stop === stop) this.#stop = null;
         throw new DOMException("Failed to open serial port.", "NetworkError");
       }
-      let user, from, blank;
-      const take = reply => { user = reply.headers.get("x-user"); from = reply.body.getReader(); blank = BLANK; };
+      let user, from;
+      const take = reply => { user = reply.headers.get("x-user"); from = reply.body.getReader(); };
       take(reply);
       let got = 0, put = 0;            // bytes, each way
       let left = false;                // the page wants no more of it
@@ -64,8 +63,7 @@
             const part = await from.read().catch(() => ({ done: true }));
             if (part.done && !await join()) throw lost();
             if (part.done) continue;
-            const said = part.value.subarray(blank);
-            blank -= part.value.length - said.length;
+            const said = part.value.filter(byte => byte); // (the zeroes say nothing: editor.rs)
             if (!said.length) continue;
             got += said.length;
             return to.enqueue(said);
@@ -208,6 +206,44 @@
   document.close();
   // The window's menus close with a click anywhere, and a click in here is not seen from there.
   addEventListener("pointerdown", () => parent.postMessage({ pressed: true }, "*"), true);
+  /* UltraRig's chain has two halves, before its amplifier and after it: 10 blocks each, 16 in all,
+     and the first one mono. Its editor no longer shows that amplifier and puts every block after it,
+     so with 10 it says that it is full. Then the full half gives the other what it has at the border, if
+     it is mono anyway (it sounds the same there, to the last bit), and the menu that was full opens
+     again: what comes before the first amp all at once, to be dragged about, and the rest one by one.
+     With no room to make, the window is told: the chain can go on in another pedal.
+     shortcut: a stereo effect put among those first blocks is mono, and a split there has no «L / R». */
+  // (categories, and types of the others: each was measured in both halves, with every control at its ends)
+  const MONO = ["dynamics", "drive", "dist", "amp", "cab", "eq", "flanger", "phaser", "pitchpro", "envfilter",
+    "whammy", "obiwah", "reverse", "vintage", "plate", "spring", "drip"];
+  const room = async pressed => {
+    const segs = cloneSegs(curSegs()), at = segs.findIndex(s => s.k === "amp"), { P, Q } = S.chain;
+    const types = s => s.k === "amp" ? [] : (s.k === "grp" ? [...s.A, ...s.B] : [s.id]).map(id => instOf(id).type);
+    const fits = (s, half) => s && half + types(s).length <= PIO_MAX.perBank && !s.rt?.[0] && !s.rt?.[1]
+      && types(s).every(t => MONO.includes(t) || MONO.includes(S.types[t].cat));
+    const amp = segs.findIndex(s => types(s).some(t => S.types[t].cat === "amp"));
+    let to = at, first = P.length;
+    if (!S.ampPresent && first + Q.length < PIO_MAX.total) {
+      if (first >= PIO_MAX.perBank) to -= !!fits(segs[at - 1], Q.length + 1); // (or both would be full by turns)
+      else while (fits(segs[to + 1], first) && (to === at || to + 1 < amp && first < PIO_MAX.total - PIO_MAX.perBank))
+        first += types(segs[++to]).length;
+    }
+    const place = { t: "serial", si: to < at ? to : to + 1 };
+    if (to === at || joinsSplits(segs, "amp", place)) return parent.postMessage({ full: true }, "*");
+    const alike = () => [...document.querySelectorAll("#chain button")].filter(b => b.className === pressed.className);
+    const which = alike().indexOf(pressed);
+    closeMenu();
+    moveId(segs, "amp", place);
+    if (!await commitSegs(segs, typeof S.sel === "string" ? { sel: null } : {})) return; // (a split is selected by its place)
+    const again = alike()[which];
+    again.style.display = "flex"; // (one between blocks is only there under the pointer, and the menu opens where it is)
+    again.click();
+    again.style.display = "";
+  };
+  addEventListener("click", e => setTimeout(() => {
+    const pressed = e.target.closest("button");
+    if (pressed && document.querySelector(".menu .mfull")) room(pressed).catch(() => {});
+  }), true);
   // The window covers this page for as long as it can't be used: by itself it would talk of cables.
   const usable = () => {
     try { return S.connected && !document.body.classList.contains("locked"); } catch (e) { return true; }

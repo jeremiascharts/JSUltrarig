@@ -58,7 +58,7 @@ Una Tank-G o una Cube Baby que lleve UltraRig se puede elegir como tarjeta de so
 
 **El procesador de la Tank-G no es un límite aquí.** Con diez bloques pesados en la cadena, el firmware dice que usa el 14 % del suyo. El límite lo pone el ordenador, y los Ajustes de la app dicen cuánto se usa.
 
-Los topes de memoria son constantes del firmware de UltraRig, y su licencia no permite modificarlo. La app no los toca: enciende más pedaleras y guarda más memorias.
+Los topes de memoria y de bloques son constantes del firmware de UltraRig, y su licencia no permite modificarlo. La app no los toca: enciende más pedaleras y guarda más memorias.
 
 | | Una Tank-G V2 | Aquí |
 |---|---|---|
@@ -68,7 +68,9 @@ Los topes de memoria son constantes del firmware de UltraRig, y su licencia no p
 | Bloques a la vez | 16 | 16 por pedalera |
 | Capturas a la vez | 1 | 1 por pedalera |
 
-Caben hasta 8 pedaleras, y siempre una menos que hilos tenga el procesador. Cada una necesita entre 120 y 170 MB de memoria y uno de los núcleos. En serie, la salida de una entra en la siguiente. En paralelo, la guitarra entra en todas y sus salidas se suman, cada una con su nivel, su posición y su retraso.
+Caben hasta 8 pedaleras, y siempre una menos que hilos tenga el procesador. Cada una necesita entre 120 y 170 MB de memoria y uno de los núcleos. En serie, la salida de una entra en la siguiente, en mono: la entrada de guitarra de la Tank-G lo es. En paralelo, la guitarra entra en todas y sus salidas se suman, cada una con su nivel, su posición y su retraso.
+
+La cadena de UltraRig tiene dos mitades de hasta 10 bloques, y 16 como mucho entre las dos. La primera es mono. Su editor los pone todos en la segunda y a los 10 dice que está llena. Entonces la app le pide que pase a la primera los que van antes del ampli, y luego los siguientes de uno en uno, hasta el primer efecto en estéreo (coro, vibrato, rotary, trémolo, doubler y la mayoría de los delays y reverbs) o la división que lo lleve o que sea en estéreo: hasta ahí suenan igual, muestra a muestra. Cuando ya no cabe ninguno, ofrece seguir en otra pedalera. En la primera mitad, un efecto en estéreo que se añada después suena en mono, y las divisiones no tienen «L / R» ni «Abierta».
 
 ## Retardo
 
@@ -130,7 +132,7 @@ Lo que ha cambiado en el motor:
 El mismo programa sirve sin ventana para procesar archivos o hablar con la pedalera. `FIRMWARE.json` es el del paquete oficial, con su `.bin` al lado:
 
 ```sh
-# Procesar un WAV de 48 kHz (mono o estéreo) con el preset 1A de un banco
+# Procesar un WAV de 48 kHz con el preset 1A de un banco (de uno estéreo sólo entra el lado izquierdo)
 js-ultrarig-virtual --rig FIRMWARE.json --state mi.banco --wav guitarra.wav salida.wav "AUDIO A2L" "PLOAD 0"
 
 # Dar órdenes a la consola de UltraRig (INFO, STAT, PLIST…)

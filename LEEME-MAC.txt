@@ -56,15 +56,19 @@ Los presets, las capturas y los ajustes quedan en la carpeta «datos» (más aba
 MÁS ALLÁ DE LA MEMORIA DE LA PEDALERA
 
 El firmware de UltraRig trae sus propios topes: por pedalera, 32 presets, 15 capturas, 8 cajas y
-16 bloques por preset. Su licencia no permite cambiarlo, así que la app los supera de dos formas:
+16 bloques por preset, con un máximo de 10 a partir del primer efecto en estéreo (coro, vibrato,
+rotary, trémolo, doubler y la mayoría de los delays y reverbs), de la división que lo lleve o de una
+división en estéreo. Su licencia no permite cambiarlo, así que la app los supera de dos formas:
 
 - Bancos, todos los que quieras. Cada uno es una memoria entera: 32 presets más, con sus
   capturas y sus cajas. Haz clic en el nombre del banco, arriba a la izquierda, para crear,
   duplicar, renombrar o importar.
 
-- Varias pedaleras a la vez, hasta 8 según el procesador. Pulsa «Añadir pedalera». Cada una suma
-  16 bloques, otra captura y su propia memoria.
-    Serie:     la salida de una entra en la siguiente.
+- Varias pedaleras a la vez, hasta 8 según el procesador. Pulsa «Añadir pedalera», arriba o en el
+  aviso que sale al llenar la cadena. Cada una suma 16 bloques, otra captura y su propia memoria.
+    Serie:     la salida de una entra en la siguiente, en mono. Deja los efectos en estéreo para
+               la última, o pon en «Mono» los presets de las anteriores (junto al tempo, en su
+               editor).
     Paralelo:  la guitarra entra en todas y se mezclan. En el menú de cada pedalera están su
                nivel, su posición y su retraso.
   En serie, cada pedalera añade entre 5 y 7 ms de retardo. Si en paralelo una lleva captura y la

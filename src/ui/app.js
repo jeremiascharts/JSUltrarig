@@ -48,14 +48,16 @@ async function send(what, body = {}) {
 
 /* ---- notes and questions ---- */
 
-/** (`what`: the order that went wrong. When it goes well, this is no longer true.) */
-function note(kind, text, what = "") {
+/** (`what`: the order that went wrong. When it goes well, this is no longer true. `then`: a button
+    more, and what it does.) */
+function note(kind, text, what = "", then = null) {
   for (const old of $("notes").children) if (old.dataset.text === text) old.remove();
   const close = make("button", { className: "quiet", textContent: "Cerrar" });
   const box = make("div", { className: kind }, make("p", { textContent: text }), close);
   box.dataset.text = text;
   box.dataset.what = what;
   close.onclick = () => box.remove();
+  if (then) close.before(make("button", { textContent: then[0], onclick: () => { box.remove(); then[1]() } }));
   $("notes").append(box);
   while ($("notes").children.length > 4) $("notes").firstChild.remove();
   if (kind !== "error") setTimeout(() => box.remove(), 9000);
@@ -223,6 +225,7 @@ function come(id) {
 addEventListener("message", e => {
   const id = [...frames].find(([, frame]) => frame.contentWindow === e.source)?.[0];
   if (id && e.data?.pressed) return closeMenu();
+  if (id && e.data?.full) return goOn(id);
   if (!id || typeof e.data?.usable !== "boolean") return;
   if (!e.data.usable) usable.delete(id);
   else {
@@ -231,6 +234,17 @@ addEventListener("message", e => {
   }
   renderCover();
 });
+
+/** UltraRig takes no more blocks in this one: its chain can go on in the next. */
+function goOn(id) {
+  const pedals = state.pedals, next = pedals[pedals.findIndex(p => p.id === id) + 1];
+  if (state.mode === "parallel" && pedals.length > 1 || !next && pedals.length >= state.most) return;
+  note("info", "UltraRig no admite más bloques aquí. La cadena puede seguir en otra pedalera, que la recibe en mono.", "",
+    next ? ["Ir a la siguiente", () => frames.has(next.id) && show(next.id)] : ["Añadir pedalera", async () => {
+      if (state.mode === "parallel") await send("mode", { mode: "series" });
+      $("add").onclick();
+    }]);
+}
 
 function show(id) {
   const other = front !== id;

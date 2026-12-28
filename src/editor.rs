@@ -16,10 +16,13 @@ const NEWS: Duration = Duration::from_secs(20);
 const BACK: usize = if cfg!(test) { 6 } else { 80 };
 /// What the page sends at a time, at most.
 const BODY: usize = 256 << 10;
-/// What a console's connection begins with, which says nothing (`ui/editor.html` skips it). Before
-/// macOS 26, WebKit doesn't tell the page that it is there until something comes, and a pedal waits to
-/// be asked.
-const BLANK: usize = 1024;
+/// What says nothing, and the page leaves out (`ui/editor.html`). A console's connection begins with
+/// it: before macOS 26, WebKit doesn't tell the page that it is there until something comes, and a
+/// pedal waits to be asked. And one of them follows whatever is said: now and then, WebKit keeps a
+/// part that comes right after another until there is more.
+const BLANK: [u8; 1024] = [0; 1024];
+/// How long nothing else is said before that one goes.
+const SOON: Duration = Duration::from_millis(10);
 
 /// Serves the editor of the pedal number `n` (from 0), from now until the program ends. `page`: a
 /// file of the page, by its name. Its address.
@@ -116,12 +119,13 @@ fn listen(t: &mut Talk, port: &Port, user: usize) {
     }
     let _shut = Shut(port, user);
     let begun = t.stream("application/octet-stream", &format!("X-User: {user}\r\n"));
-    let mut cut = begun.and_then(|()| t.part(&[b' '; BLANK])).is_err();
+    let mut cut = begun.and_then(|()| t.part(&BLANK)).is_err();
+    let mut wait = LOOK;
     while !cut {
-        cut = match port.receive(user, LOOK) {
+        (cut, wait) = match port.receive(user, wait) {
             None => return,
-            Some(said) if said.is_empty() => t.gone(),
-            Some(said) => t.part(&said).is_err(),
+            Some(said) if said.is_empty() => (t.gone() || t.part(&BLANK[..1]).is_err(), LOOK),
+            Some(said) => (t.part(&said).is_err(), SOON),
         };
     }
     // (a browser cuts its connections when the computer goes to sleep: the page comes back, and goes
@@ -174,7 +178,7 @@ mod tests {
         }
         let head = String::from_utf8(head).unwrap();
         assert!(head.contains("chunked") && head.contains("nosniff"));
-        assert_eq!(part(&mut s), ""); // (`BLANK`)
+        assert_eq!(part(&mut s).as_bytes(), BLANK);
         let user = head.split("X-User: ").nth(1).unwrap().lines().next().unwrap();
         (s, user.to_string())
     }
@@ -208,13 +212,14 @@ mod tests {
         PORT.exchange(&mut pedal);
         assert!(pedal.open);
         assert_eq!(part(&mut one), "PING");
+        assert_eq!(part(&mut one), "\0"); // (or WebKit could keep that)
         // another window takes it, and the first one is cut
         let (mut two, other) = open("");
         assert!(one.read(&mut [0; 9]).unwrap_or(0) == 0);
         assert_eq!((say(&user, "x"), say("", "x"), say("0", "x")), (410, 410, 410));
         assert_eq!(say(&other, "INFO\n"), 200);
         PORT.exchange(&mut pedal);
-        assert_eq!(part(&mut two), "INFO");
+        assert_eq!((part(&mut two), part(&mut two)), ("INFO".into(), "\0".into()));
         // that one closes it: the pedal knows at once
         assert_eq!(b.ask("DELETE", &format!("serial?user={other}"), "").0, 200);
         PORT.exchange(&mut pedal);

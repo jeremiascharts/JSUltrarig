@@ -419,9 +419,14 @@ impl<P: Player> live::Pedal for Rack<P> {
         let taken = [was, self.taken].map(|t| [t as f32 / FADE as f32; 2]);
         for k in 0..self.on.len() {
             let i = self.on[k];
-            let from = if k == 0 || self.side { input } else { &self.gave[self.on[k - 1]] };
+            let first = k == 0 || self.side;
+            let from = if first { input } else { &self.gave[self.on[k - 1]] };
             let mut cell = lock(&self.places[i].cell);
             cell.input.copy_from_slice(from);
+            if !first {
+                // (a pedal hears only the left side: it gets both in it)
+                cell.input.chunks_exact_mut(2).for_each(|f| f.fill((f[0] + f[1]) / 2));
+            }
             scale(&mut cell.input, taken);
         }
         self.play();
@@ -551,7 +556,7 @@ mod tests {
         fn run(&mut self, blocks: usize) {
             for _ in 0..blocks {
                 let from = self.at * BLOCK;
-                let input: Vec<i32> = (from..from + BLOCK).flat_map(|f| [guitar(f), -guitar(f)]).collect();
+                let input: Vec<i32> = (from..from + BLOCK).flat_map(|f| [guitar(f), 3 * guitar(f)]).collect();
                 let mut out = Vec::new();
                 self.rack.block(&input, &mut out);
                 assert_eq!(out.len(), 2 * BLOCK);
@@ -559,11 +564,12 @@ mod tests {
                 self.at += 1;
             }
         }
-        /// The last block is the guitar of `delay` blocks before, times these.
+        /// The last block is the guitar of `delay` blocks before, times these. (Its right side goes
+        /// in three times as loud: from the second pedal on, both are twice the left one.)
         fn last_is(&self, delay: usize, left: i32, right: i32) {
             let from = (self.at - 1 - delay) * BLOCK;
             for (k, f) in self.out[self.out.len() - 2 * BLOCK..].chunks_exact(2).enumerate() {
-                assert_eq!(f, [guitar(from + k) * left, -guitar(from + k) * right], "{k}");
+                assert_eq!(f, [guitar(from + k) * left, guitar(from + k) * right], "{k}");
             }
         }
         fn names(&self) -> Vec<String> {
@@ -585,7 +591,7 @@ mod tests {
         assert!(b.out.iter().all(|v| *v == 0));
         b.put(1, amp(5));
         b.run(SETTLE);
-        b.last_is(1, 5, 5);
+        b.last_is(1, 5, 15);
         assert_eq!(b.names(), ["suena 1 11"]);
         // it comes in from nothing, with no step on the way
         let steps = b.out.chunks_exact(2).map(|f| f[0]).collect::<Vec<_>>();
@@ -596,7 +602,7 @@ mod tests {
         b.run(1);
         assert_eq!(b.names(), [""; 0]);
         b.run(SETTLE);
-        b.last_is(1, 2, 2);
+        b.last_is(1, 2, 6);
         assert_eq!(b.names(), ["fuera 1 x5", "suena 1 11"]);
         assert_eq!(b.ports[1].session(), 2);
         b.orders.send(Order::Take(1)).unwrap();
@@ -614,24 +620,24 @@ mod tests {
         }
         b.run(SETTLE);
         // each takes a block, and there is another between each two
-        b.last_is(5, 42, 42);
+        b.last_is(5, 84, 84);
         assert_eq!(delay(false, 3, BLOCK), 5 * BLOCK);
         assert_eq!((0..4).map(|i| b.rack.places().owes(i)).collect::<Vec<_>>(), [false, false, false, true]);
         b.orders.send(Order::Side(true)).unwrap();
         b.run(SETTLE);
-        b.last_is(1, 12, 12);
+        b.last_is(1, 12, 36);
         assert_eq!((delay(true, 3, BLOCK), delay(true, 0, BLOCK), delay(false, 1, 9)), (BLOCK, 0, 9));
         // one of them to the left, another silent; and no step while they change
         b.orders.send(Order::Gains(3, [1., 0.])).unwrap();
         b.orders.send(Order::Gains(0, [0., 0.])).unwrap();
         b.run(2);
-        b.last_is(1, 10, 3);
+        b.last_is(1, 10, 9);
         b.orders.send(Order::Side(false)).unwrap();
         b.orders.send(Order::Gains(3, [1., 1.])).unwrap();
         b.orders.send(Order::Take(2)).unwrap();
         b.orders.send(Order::Gains(0, [1., 1.])).unwrap();
         b.run(SETTLE);
-        b.last_is(3, 14, 14);
+        b.last_is(3, 28, 28);
         assert_eq!(b.rack.end().len(), 2);
     }
 
@@ -677,7 +683,7 @@ mod tests {
         b.orders.send(Order::Gains(1, [0.001; 2])).unwrap();
         b.orders.send(Order::Side(false)).unwrap();
         b.run(SETTLE);
-        b.last_is(3, 1, 1);
+        b.last_is(3, 2, 2);
     }
 
     #[test]
@@ -687,20 +693,20 @@ mod tests {
         b.put(1, Amp { fails: Some((60, false)), ..amp(3) });
         b.put(2, Amp { fails: Some((120, true)), ..amp(5) });
         b.run(SETTLE);
-        b.last_is(5, 30, 30);
+        b.last_is(5, 60, 60);
         b.run(61 - SETTLE);
         b.run(SETTLE);
-        b.last_is(3, 10, 10);
+        b.last_is(3, 20, 20);
         assert_eq!(b.names()[3..], ["falla 1 11 x3: se acabó"]);
         b.run(121 - 61 - SETTLE);
         b.run(SETTLE);
-        b.last_is(1, 2, 2);
+        b.last_is(1, 2, 6);
         assert_eq!(b.names(), ["falla 2 12 x5: UltraRig hizo algo que no se esperaba."]);
         assert_eq!(b.ports.iter().map(|p| p.session()).collect::<Vec<_>>(), [1, 0, 0]);
         // and there may be another there afterwards
         b.put(2, amp(4));
         b.run(SETTLE);
-        b.last_is(3, 8, 8);
+        b.last_is(3, 16, 16);
     }
 
     /// Gives what it takes 448 frames later, as 14.1 does.
@@ -850,7 +856,7 @@ mod tests {
         b.run(20);
         let each = since.elapsed().as_secs_f64() * 1000. / 20.;
         assert!(each < 11., "{each} ms, y uno tras otro serían 16");
-        b.last_is(7, 1, 1);
+        b.last_is(7, 2, 2);
     }
 
     #[test]
