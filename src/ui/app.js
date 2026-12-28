@@ -383,7 +383,7 @@ function menuItems(pedal) {
       if (files.length && await leave(pedal.id) && !await upload(files, "bank/import?pedal=" + pedal.id)) tell(pedal.id, "resume");
     })),
     item("Mover a la papelera", async () => {
-      const sure = await ask(`¿Quitar el banco «${pedal.bank}»?`, "Sus presets dejan de estar en la app. El archivo queda en «datos\\papelera», y «Importar un banco» lo recupera.", "Mover a la papelera");
+      const sure = await ask(`¿Quitar el banco «${pedal.bank}»?`, "Sus presets dejan de estar en la app. El archivo queda en la carpeta «papelera» de los datos, y «Importar un banco» lo recupera.", "Mover a la papelera");
       if (sure) change([pedal.id], "bank/trash", { pedal: pedal.id });
     }, state.banks.length < 2),
     item("Abrir la carpeta de bancos", () => send("folder")),

@@ -1,6 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-// (only a window and a sound card use some of it)
-#![cfg_attr(not(windows), allow(dead_code))]
+// (only a window and a sound card use some of it, or only a system)
+#![allow(dead_code)]
 mod app;
 mod editor;
 mod firmware;
@@ -32,7 +32,11 @@ fn main() {
     }
     #[cfg(windows)]
     window::open();
-    // Elsewhere there is no window, nor a sound card: only a folder and a page to look at.
+    #[cfg(target_os = "macos")]
+    if args.is_empty() {
+        return window::open();
+    }
+    // Elsewhere, or with a folder to look at, there is no window nor a sound card: only a page.
     #[cfg(not(windows))]
     {
         let [folder] = &args[..] else {

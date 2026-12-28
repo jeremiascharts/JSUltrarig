@@ -1,4 +1,4 @@
-// What Windows is asked for so the sound doesn't break.
+// What the system is asked for so the sound doesn't break.
 
 /// The scheduler treats this thread as one that plays audio, until this goes.
 pub struct Audio(#[cfg(windows)] *mut std::ffi::c_void);
@@ -46,13 +46,34 @@ impl Drop for Audio {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn mach_thread_self() -> u32;
+    fn mach_timebase_info(info: *mut [u32; 2]) -> i32;
+    fn thread_policy_set(thread: u32, flavor: u32, policy: *const u32, count: u32) -> i32;
+}
+
+/// It gets a processor for each block of sound, before that block's time is over
+/// (THREAD_TIME_CONSTRAINT_POLICY), as long as it is awake for no more than three quarters of it.
+#[cfg(target_os = "macos")]
+pub fn audio() -> Audio {
+    let mut base = [1, 1];
+    // SAFETY: two words to write to, and four to read, alive for the calls.
+    unsafe { mach_timebase_info(&mut base) };
+    let block = crate::live::BLOCK as u64 * 1_000_000_000 / 48_000;
+    let ticks = |ns: u64| (ns * u64::from(base[1]) / u64::from(base[0])) as u32;
+    let policy = [ticks(block), ticks(block * 3 / 4), ticks(block), 1];
+    unsafe { thread_policy_set(mach_thread_self(), 2, policy.as_ptr(), 4) }; // (refused: as any other)
+    Audio()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn audio() -> Audio {
     Audio()
 }
 
 /// The computer doesn't go to sleep by itself while the thread that asks for it lives, or until it
-/// says no.
+/// says no. (A Mac doesn't while a card plays.)
 pub fn awake(_on: bool) {
     // SAFETY: a number in, a number out. (ES_CONTINUOUS, and ES_SYSTEM_REQUIRED)
     #[cfg(windows)]

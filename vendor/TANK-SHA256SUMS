@@ -1,4 +1,4 @@
-3664ac94aa14f7eafe404bec281d05412a2cd76c5853bca80ba234fc1c22a2bf  vendor/fm1-core/src/jit.rs
+a8244884c2ac460b2c4edb39bc6919b50bad9b925ab606b91ca84b6e0d0b85ed  vendor/fm1-core/src/jit.rs
 46a397e90b1ff52148bb22fdd8c224454b5ca79cb8597b347e8e746475219b95  vendor/fm1-core/src/jit/x64.rs
 17a5312c6fb1544b04d388cea4f247252b0ee25f7c5490a7bdf3f6f7bb3cd1a5  vendor/fm1-core/src/jit_a64.rs
 1b733e92ecb0baf17f850e521c95d3f91dc470c9d770e5078af6349288ea309e  vendor/fm1-core/src/jit_wasm.rs

@@ -52,7 +52,19 @@
  const _: () = assert!(std::mem::offset_of!(Ctx, pred) == OFF_PRED as usize);
  const _: () = assert!(std::mem::offset_of!(Ctx, ver) == OFF_VER as usize);
  const _: () = assert!(std::mem::offset_of!(Ctx, brk) == OFF_BRK as usize);
-@@ -113,10 +120,15 @@
+@@ -103,8 +110,9 @@
+ const _: () = assert!(std::mem::offset_of!(Ctx, slot) == OFF_SLOT as usize);
+ 
+ // ------------------------------------------------------------------ executable memory
+-// macOS (Apple silicon): a MAP_JIT mapping, writable or executable per thread, toggled around a
+-// write. Linux and Android (the same kernel interface): a plain read-write-execute mapping (a
++// macOS on Apple silicon: a MAP_JIT mapping, writable or executable per thread, toggled around a
++// write. Linux and Android (the same kernel interface), and an Intel Mac, which needs no more and
++// may be older than that toggle (macOS 11): a plain read-write-execute mapping (a
+ // hardened kernel that refuses one, SELinux's execmem, leaves the interpreter running: `new`
+ // gives None). That gives up W^X there: a stray write into the code cache would be executable
+ // (an mprotect toggle around each write would keep it, at a system call per compiled block).
+@@ -113,10 +121,15 @@
  // a Tensor G2's (Cortex-X1, A78, A55), which need the instruction side, CTR_EL0.DIC = 0, but not
  // the data side, IDC = 1; older Cortex-A cores such as a Raspberry Pi 4's need both.) x86-64
  // keeps instruction fetch coherent with stores itself: nothing to flush. Windows: VirtualAlloc's
@@ -69,7 +81,7 @@
      fn munmap(addr: *mut c_void, len: usize) -> c_int;
  }
  #[cfg(windows)]
-@@ -124,13 +136,18 @@
+@@ -124,20 +137,27 @@
  extern "system" {
      fn VirtualAlloc(addr: *mut c_void, len: usize, alloc_type: u32, protect: u32) -> *mut c_void;
      fn VirtualFree(addr: *mut c_void, len: usize, free_type: u32) -> i32;
@@ -84,13 +96,24 @@
  const MEM_RELEASE: u32 = 0x8000;
  #[cfg(windows)]
 -const PAGE_EXECUTE_READWRITE: u32 = 0x40;
+-#[cfg(target_os = "macos")]
 +const PAGE_READWRITE: u32 = 0x04;
 +#[cfg(windows)]
 +const PAGE_EXECUTE_READ: u32 = 0x20;
- #[cfg(target_os = "macos")]
++#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
  extern "C" {
      fn pthread_jit_write_protect_np(enabled: c_int);
-@@ -168,32 +185,91 @@
+     fn sys_icache_invalidate(start: *mut c_void, len: usize);
+ }
+-#[cfg(target_os = "macos")]
++#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+ const MAP_FLAGS: c_int = 0x0002 | 0x1000 | 0x0800; // PRIVATE | ANON | JIT
++#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
++const MAP_FLAGS: c_int = 0x0002 | 0x1000; // PRIVATE | ANON
+ #[cfg(any(target_os = "linux", target_os = "android"))]
+ const MAP_FLAGS: c_int = 0x02 | 0x20; // PRIVATE | ANONYMOUS
+ 
+@@ -168,61 +188,151 @@
  pub struct CodeCache {
      base: *mut u8,
      size: usize,
@@ -185,11 +208,20 @@
          // the copy, and the instruction cache is invalidated for exactly that range.
          unsafe {
 -            let dst = self.base.add(self.used);
+-            #[cfg(target_os = "macos")]
 +            let dst = self.base.add(from + self.used[part]);
-             #[cfg(target_os = "macos")]
++            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
              {
                  pthread_jit_write_protect_np(0);
-@@ -208,12 +284,40 @@
+                 std::ptr::copy_nonoverlapping(code.as_ptr(), dst, bytes);
+                 pthread_jit_write_protect_np(1);
+                 sys_icache_invalidate(dst as *mut c_void, bytes);
+             }
+-            #[cfg(any(target_os = "linux", target_os = "android"))]
++            #[cfg(not(any(windows, all(target_os = "macos", target_arch = "aarch64"))))]
+             {
+                 std::ptr::copy_nonoverlapping(code.as_ptr(), dst, bytes);
+                 #[cfg(target_arch = "aarch64")]
                  flush_icache(dst, bytes);
              }
              #[cfg(windows)]
@@ -223,16 +255,16 @@
          }
      }
  }
-+
+ 
 +/// Mappings given back, for the next cache of that size. On an Intel macOS only: under Rosetta,
 +/// with machines made and dropped on several threads at once, code ran wrong now and then once
 +/// mappings were unmapped (never with them kept, nor with the same ranges used over again).
 +#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 +static SPARE: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
- 
++
  // The mapping goes with the cache (a Cpu's: a machine made anew for each firmware would keep 64 MB
  // of address space, on Windows of commit charge too, per core and boot): whole, as each system
-@@ -221,8 +325,11 @@
+ // gives one back (munmap of its range, the MAP_JIT one on macOS as any other; VirtualFree of the
  // base with MEM_RELEASE and no length).
  impl Drop for CodeCache {
      fn drop(&mut self) {
@@ -244,7 +276,7 @@
          unsafe {
              #[cfg(not(windows))]
              munmap(self.base as *mut c_void, self.size);
-@@ -261,7 +368,8 @@
+@@ -261,7 +371,8 @@
  #[derive(Clone, Copy)]
  enum RepCode {
      Cold(u32),
@@ -254,7 +286,7 @@
      No,
  }
  
-@@ -274,9 +382,18 @@
+@@ -274,9 +385,18 @@
  struct Kept {
      /// the op of each call of the executor's helper (`h_op`'s argument)
      ops: Vec<Box<Fast>>,
@@ -275,7 +307,7 @@
  }
  
  impl Kept {
-@@ -284,10 +401,12 @@
+@@ -284,10 +404,12 @@
          self.ops.push(Box::new(op));
          &**self.ops.last().unwrap()
      }
@@ -291,7 +323,7 @@
      }
  }
  
-@@ -348,7 +467,7 @@
+@@ -348,7 +470,7 @@
  
  impl std::fmt::Debug for Jit {
      fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -300,7 +332,7 @@
      }
  }
  
-@@ -358,7 +477,7 @@
+@@ -358,7 +480,7 @@
  impl Jit {
      pub fn new(profile: bool) -> Option<Jit> {
          // (the mapping first: a host that refuses it gets None before anything else is made)
@@ -309,7 +341,7 @@
          let itab = (0..1 << ITAB_BITS).map(itab_empty).collect();
          Some(Jit { cache, state: Vec::new(), guards: Vec::new(), kept: Kept::default(), profile, itab, stops: false, reps: Default::default() })
      }
-@@ -373,6 +492,21 @@
+@@ -373,6 +495,21 @@
          }
      }
  
@@ -331,7 +363,7 @@
      #[inline]
      pub(crate) fn lists_pc(&self, pc: u32) -> bool {
          let entry = &self.itab[itab_slot(pc)];
-@@ -389,6 +523,12 @@
+@@ -389,6 +526,12 @@
          }
      }
  
@@ -344,7 +376,7 @@
      /// The compiled code of block `id`, compiling it once it is hot. `swaps`: `Cpu::swaps`, the
      /// pairs of its `Fast::Swap` ops. `then`: the block ends in an if-else block and this is its
      /// then-part (plain ops, `Cpu::then_part`): the prefix may take both in. `table`: a body over
-@@ -419,12 +559,15 @@
+@@ -419,12 +562,15 @@
                  // an if-else block ending it (careful: interpreted, else) with its then-part
                  let then = then.filter(|_| plen + 1 == ops.len() && matches!(ops[plen].fast, Fast::IfBlk { has_else: true, .. }) && !ops[plen].pair_head);
                  let with_if = then.is_some();
@@ -363,7 +395,7 @@
                      Some(p) => Entry::Code(p, self.compile_prefix::<B>(&ops[..plen - 1], swaps, &[], pc0, mem, false, false, false).filter(|q| q.inside_ok)),
                  };
                  self.state[id] = e;
-@@ -446,10 +589,9 @@
+@@ -446,10 +592,9 @@
          }
          let itab = self.itab.as_ptr() as u64;
          let stops = self.stops.then_some(whole);
@@ -377,7 +409,7 @@
          if listed && (table || (0x0200_0000..0x0400_0000).contains(&pc0)) {
              self.itab[itab_slot(pc0)] = ITab { pc: pc0, _pad: 0, body: body as u64 };
          }
-@@ -466,14 +608,15 @@
+@@ -466,14 +611,15 @@
      /// The rep loop whose body begins at pc0, block `id` (`ops`: the block's), and ends at `end`,
      /// compiled once it is hot: the whole loop, from the body's first instruction, counting down
      /// `Cpu::rep_count` as `finish` does. Only a body that runs straight through: every op plain or
@@ -396,7 +428,7 @@
              RepCode::No => return None,
              RepCode::Cold(c) => {
                  *c += 1;
-@@ -489,17 +632,37 @@
+@@ -489,17 +635,37 @@
              Fast::Swap { idx } => !swaps[idx as usize].1.may_jump(),
              _ => !o.careful && !o.fast.may_jump(),
          };
@@ -437,7 +469,7 @@
      /// List `body`, compiled at pc, in the computed jumps' table again: a later body on the same
      /// entry took its place, and an exit from compiled code just landed on it (the table is
      /// filled when a body compiles; without this a hot return target, once evicted by a cold
-@@ -519,7 +682,7 @@
+@@ -519,7 +685,7 @@
      /// Forget every compiled block (the block table was rebuilt).
      pub fn reset(&mut self) {
          self.state.clear();
@@ -446,7 +478,7 @@
          self.guards.clear();
          self.kept = Kept::default();
          self.reps.clear();
-@@ -585,9 +748,13 @@
+@@ -585,9 +751,13 @@
          inside: inside as u32,
          pred: [0; 3],
          code_version: bus.code_writes(),
@@ -460,7 +492,7 @@
      if ctx.pred[0] != 0 {
          // (as the if-else op put it there)
          let (te, ee, ts) = (ctx.pred[0], ctx.pred[1], ctx.pred[2]);
-@@ -622,6 +789,22 @@
+@@ -622,6 +792,22 @@
      };
  }
  
@@ -483,7 +515,7 @@
  unsafe fn sync<B: Bus>(ctx: &mut Ctx, bus: &mut B, idx: u32) {
      let need = idx + ctx.extra;
      if need > ctx.synced {
-@@ -631,41 +814,47 @@
+@@ -631,41 +817,47 @@
  }
  
  code_abi! {
@@ -560,7 +592,7 @@
  }
  }
  
-@@ -682,26 +871,28 @@
+@@ -682,26 +874,28 @@
  code_abi! {
  /// Any op through the interpreter's own executor: bit 32 = jumped (target in the low word).
  fn h_op<B: Bus, const PROF: bool>(ctx: *mut Ctx, op: *const Fast, idx: u32, next_pc: u32) -> u64 {
@@ -609,7 +641,7 @@
  }
  }
  
-@@ -723,45 +914,50 @@
+@@ -723,45 +917,50 @@
  code_abi! {
  /// `sti` (`Fast::SetIe { on: true }`): `h_op`'s work for it without the executor's dispatch. It
  /// opens the bus's interrupt window, so the ticks are synced first and brk checked after.
@@ -692,7 +724,7 @@
  }
  }
  
-@@ -803,16 +999,18 @@
+@@ -803,16 +1002,18 @@
  code_abi! {
  /// A RAM body's guard when its count is not `Ctx::ver`: is the snapshot what memory holds?
  fn h_ram_ok<B: Bus>(ctx: *mut Ctx, guard: *mut RamGuard) -> u32 {
@@ -721,7 +753,7 @@
  }
  }
  
-@@ -913,6 +1111,7 @@
+@@ -913,6 +1114,7 @@
      std::mem::offset_of!(Cpu, rets) as u32
  }
  /// A runner's stop is set (`Cpu::stop_pc`): this access may reach a peripheral.
@@ -729,7 +761,7 @@
  fn stop_io(ctx: &mut Ctx) {
      // SAFETY: ctx.cpu is the live Cpu `run` was given.
      let cpu = unsafe { &mut *ctx.cpu };
-@@ -920,7 +1119,6 @@
+@@ -920,7 +1122,6 @@
          cpu.stop_io = 1;
      }
  }
@@ -737,7 +769,7 @@
  fn off_ie() -> u32 {
      std::mem::offset_of!(Cpu, ie) as u32
  }
-@@ -939,18 +1137,19 @@
+@@ -939,18 +1140,19 @@
  fn off_hold() -> u32 {
      std::mem::offset_of!(Cpu, hold_irq) as u32
  }
@@ -760,7 +792,7 @@
  fn off_pc() -> u32 {
      std::mem::offset_of!(Cpu, pc) as u32
  }
-@@ -1001,6 +1200,23 @@
+@@ -1001,6 +1203,23 @@
      /// guest register r = w
      fn st_reg(&mut self, w: Reg, r: u8) {
          self.a.mov(HOST[r as usize & 15], w);
@@ -784,13 +816,10 @@
      }
      /// Guest registers `from..to` (even numbers) and, with all of them, sp: to memory, or from it.
      /// (x9 clobbered)
-@@ -1690,9 +1906,99 @@
-                 g.a.mov(0, h(b));
-                 g.add_imm(h(b), h(b), inc);
-                 g.load(h(d), 0, w, signed, idx, true);
-+            }
-+            bus_used = true;
-+        }
+@@ -1693,6 +1912,96 @@
+             }
+             bus_used = true;
+         }
 +        // (the carry an accumulate sets is dropped, as an add's: `emit_flags_op` where it is read)
 +        Fast::MulMem { d, b, m, i, w, signed, acc, inc } => {
 +            let (lo, hi) = (h(d & 14), h(d & 14 | 1));
@@ -812,11 +841,11 @@
 +            g.accumulate(lo, hi, acc);
 +            if t & 15 != s & 15 {
 +                g.add_imm(h(t), h(t), m as u32);
-             }
++            }
 +            g.add_imm(h(s), h(s), n as u32);
 +            g.a.mov(lo, 2);
 +            g.a.lsr_imm_x(hi, 2, 32);
-             bus_used = true;
++            bus_used = true;
 +        }
 +        // UltraRig 15's neural engine: the saturating products, the signed and undoubled ones, and what
 +        // puts them together (the others through the executor)
@@ -836,7 +865,7 @@
 +            for (d, r) in [(h(d & 14 | 1), 0), (h(d & 14), 2)] {
 +                if acc == 0 { g.a.mov(d, r) } else { g.sat(d, d, r, acc < 0, 1) }
 +            }
-         }
++        }
 +        Fast::AddSub2 { d, a1, b1, a0, b0, sub, signed: true } => {
 +            g.sat(0, h(a1), h(b1), sub & 2 != 0, 1);
 +            g.sat(2, h(a0), h(b0), sub & 1 != 0, 1);
@@ -884,7 +913,7 @@
          Fast::StPost { s, b, w, inc } => {
              g.a.mov(0, h(b));
              let v = if s & 15 == b & 15 { g.a.mov(1, h(s)); 1 } else { h(s) };
-@@ -2073,6 +2379,24 @@
+@@ -2073,6 +2382,24 @@
                  _ => g.a.asr_imm_x(0, 0, n),
              }
          }
@@ -909,7 +938,7 @@
          0xde => {
              // the pair shifted and saturated into one register
              pair(g, q);
-@@ -2256,7 +2580,7 @@
+@@ -2256,7 +2583,7 @@
  /// body's start with the loop in progress.
  #[cfg(target_arch = "aarch64")]
  #[allow(clippy::too_many_arguments, clippy::vec_box)]
@@ -918,7 +947,7 @@
      if [off_reg(15), off_sp(), off_rets(), off_pc(), off_hold(), off_flags(), off_rep_count(), off_rep_end()].iter().any(|&o| o >= 16384) {
          return None;
      }
-@@ -2287,13 +2611,13 @@
+@@ -2287,13 +2614,13 @@
      g.a.b(again);
      g.colds();
      g.epilogue();
@@ -936,7 +965,7 @@
      None
  }
  
-@@ -2476,7 +2800,7 @@
+@@ -2476,7 +2803,7 @@
          fn write32(&mut self, a: u32, v: u32) { self.data[a as usize..a as usize+4].copy_from_slice(&v.to_le_bytes()); self.wrote(); }
          fn tick_room(&self) -> u64 { 1000 }
          fn next_tick_due(&self) -> bool { self.due }
@@ -945,7 +974,7 @@
          fn add_ticks(&mut self, _: u64) {}
          fn code_writes(&self) -> Option<u64> { Some(self.version) }
          fn jit_mem(&mut self) -> Option<JitMem> {
-@@ -2492,13 +2816,17 @@
+@@ -2492,13 +2819,17 @@
      /// A dropped cache gives its mapping back: far more of them than would fit were they kept
      /// (Windows commits each one's 64 MB), and where the system can tell, the range is mapped no
      /// more (msync fails on one that is not; a range another thread's mapping took at once says
@@ -954,10 +983,9 @@
 +    /// few of them serve them all.
      #[test]
      fn a_dropped_code_cache_is_unmapped() {
--        for _ in 0..4096 {
--            assert!(CodeCache::new(64 << 20).is_some());
 +        let mut bases = std::collections::BTreeSet::new();
-+        for _ in 0..4096 {
+         for _ in 0..4096 {
+-            assert!(CodeCache::new(64 << 20).is_some());
 +            bases.insert(CodeCache::new(64 << 20).unwrap().base as usize);
          }
 -        #[cfg(not(windows))]
@@ -967,7 +995,7 @@
          {
              extern "C" {
                  fn msync(addr: *mut c_void, len: usize, flags: c_int) -> c_int;
-@@ -2522,7 +2850,7 @@
+@@ -2522,7 +2853,7 @@
          let code = hot(&mut j, 0, 0, &[op(Fast::IcfgRd { d: 3 }), op(Fast::Goto { target: 32 })], &mem);
          assert_eq!(j.kept.ops.len(), 1);
          #[cfg(target_arch = "x86_64")]
@@ -976,7 +1004,7 @@
          // (more of them, so the list holding the first has grown: its address stays)
          for id in 1..200 {
              hot(&mut j, id, 64, &[op(Fast::IcfgWr { s: 4 })], &mem);
-@@ -2533,7 +2861,7 @@
+@@ -2533,7 +2864,7 @@
          j.reset();
          assert!(j.kept.ops.is_empty() && j.body(0).is_none());
          #[cfg(target_arch = "x86_64")]
@@ -985,16 +1013,13 @@
      }
      /// An inline window shorter than an access holds none of it: a load or store at its base
      /// takes the bus (here one that reads 0xbb bytes and lets no write land), where a window
-@@ -2580,6 +2908,39 @@
-                 let stored = u32::from_le_bytes(bus.ram[..4].try_into().unwrap());
-                 let want = if inline { (0x1111_1111 & !all) | (0x4433_2211 & all) } else { 0x1111_1111 };
-                 assert_eq!((stored, bus.stores), (want, !inline as u32), "RAM of {len}, a store {w} wide");
-+            }
-+        }
-+    }
+@@ -2583,7 +2914,40 @@
+             }
+         }
+     }
 +    /// A panic of the bus's inside a helper comes out of `run` as it was (here an access past the end
 +    /// of `Memory`), nothing after that instruction runs, and the same code works the next time.
-+    #[test]
+     #[test]
 +    fn a_panic_of_the_bus_comes_out_of_compiled_code() {
 +        use std::panic::{catch_unwind, AssertUnwindSafe};
 +        let mut bus = Memory::new(); let mem = bus.jit_mem().unwrap();
@@ -1022,10 +1047,14 @@
 +                let (k, then) = go(0x800);
 +                let why = *k.unwrap_err().downcast::<String>().unwrap();
 +                assert!(why.contains("out of ") && then == 0, "{fast:?}: {why}, {then}");
-             }
-         }
-     }
-@@ -2705,7 +3066,8 @@
++            }
++        }
++    }
++    #[test]
+     fn ram_chain_rejects_changed_target_and_respects_budget() {
+         let mut bus = Memory::new(); let mem = bus.jit_mem().unwrap();
+         let mut cpu = Cpu::new(0); let mut j = Jit::new(false).unwrap();
+@@ -2705,7 +3069,8 @@
              // registers 0..7 for data, 8..11 hold addresses in the test RAM (as below)
              let mut rr = { let mut z = rnd(); move || { z = z.rotate_right(3); (z % 8) as u8 } };
              let op = ops[x as usize / 32 % ops.len()];
@@ -1035,7 +1064,7 @@
                  0 => Fast::Mov { d: rr(), s: rr() },
                  1 => Fast::MovI { d: rr(), v: x },
                  2 => Fast::Alu3 { d: rr(), a: rr(), b: rr(), op },
-@@ -2853,8 +3215,10 @@
+@@ -2853,8 +3218,10 @@
              let mut cpu = Cpu::new(0);
              for r in &mut cpu.regs[..4] { *r = rnd() % 6; }
              (cpu.regs[8], cpu.regs[9], cpu.regs[2]) = (64 + 4 * (rnd() % 16), MMIO, rnd());
@@ -1047,10 +1076,12 @@
              let mut reference = Memory { data: bus.data.clone(), flags: bus.flags.clone(), version: 0, mmio: 0, due_on_mmio: bus.due_on_mmio, due: false, irq: bus.irq, quiet: false, ..Memory::new() };
              // the careful path: the if (nothing in progress), then its then-part while one is
              let (mut k, mut stop) = (1, false);
-@@ -2896,6 +3260,117 @@
+@@ -2894,8 +3261,119 @@
+     fn compiled_blocks_match_interpreter_off_the_inline_ram_paths() {
+         for paths in [Paths::Flagged, Paths::Xip, Paths::Bus] {
              blocks_match_interpreter(paths);
-         }
-     }
++        }
++    }
 +    /// A register op with a raw word, of those the engines' loops are full of: the 64-bit pair ops
 +    /// (multiplies, shifts), the saturating add and subtract, the least and greatest of two. It
 +    /// writes to 0..7 and 12..15 (and reads any).
@@ -1063,8 +1094,8 @@
 +            9 | 10 => Fast::Raw { route: 21, raw: d << 28 | x & 0x0fff_0000 | 0xe1de | head << 12 },
 +            11..=13 => Fast::Raw { route: 39, raw: d << 28 | x & 0x0ff0_0000 | (y >> 11 & 1) << 19 | 0xe419 | head << 12 },
 +            _ => Fast::Raw { route: 41, raw: d << 28 | x & 0x0ff0_0000 | (y >> 11 & 1) << 16 | 0xf434 | y >> 12 & 1 },
-+        }
-+    }
+         }
+     }
 +    /// What `look_ahead` looked at is what runs without a look of its own: a swapped pair's access is
 +    /// looked at with the others at its base, or goes the slow way where it is past the end of RAM.
 +    #[test]
@@ -1165,7 +1196,7 @@
      fn blocks_match_interpreter(paths: Paths) {
          use crate::Op;
          let mut seed = 0x2545_f491_4f6c_dd1du64;
-@@ -2905,8 +3380,11 @@
+@@ -2905,8 +3383,11 @@
          for case in 0..3000usize {
              // results go to 0..7 and 12..15: 8..11 keep pointing into the test RAM (8..10 bases, 11 an index)
              let dst = |x: u32| { let d = (x % 12) as u8; if d < 8 { d } else { d + 4 } };
@@ -1179,7 +1210,7 @@
                  let (a, b, c) = (rnd(), rnd(), rnd());
                  let d = dst(a);
                  let s1 = (b % 16) as u8;
-@@ -2914,7 +3392,28 @@
+@@ -2914,7 +3395,28 @@
                  let base = 8 + (b % 3) as u8;
                  let w = [1u8, 2, 4][(c % 3) as usize];
                  let p = [0u8, 1, 2, 3, 6, 7][(b % 6) as usize];
@@ -1209,7 +1240,7 @@
                      12 => Fast::Un { d, s: s1, k: (c % 7) as u8 },
                      13 => Fast::Div { d, a: s1, b: s2, k: (c % 4) as u8 },
                      14 => Fast::LdPair { p, b: Base::Reg(base), off: 4 * (c % 4) },
-@@ -2929,11 +3428,15 @@
+@@ -2929,11 +3431,15 @@
                      7 => Fast::St { s: s1, b: Base::Reg(base), off: c % 8, w },
                      8 => Fast::LdW { d, b: 8, off: 4 * (c % 4) },
                      9 => Fast::StW { s: s1, b: 8, off: 4 * (c % 4) },
@@ -1228,7 +1259,7 @@
              let mut bus = Memory::new(); let mut reference = Memory::new();
              bus.quiet = true;
              for i in 32..256 { let v = rnd() as u8; bus.data[i] = v; reference.data[i] = v; }
-@@ -2946,10 +3449,10 @@
+@@ -2946,10 +3452,10 @@
              cpu.sp = 192; cpu.rets = 0x0200_1234;
              let mut expected = Cpu::new(0);
              expected.regs = cpu.regs; expected.sp = cpu.sp; expected.rets = cpu.rets;
@@ -1243,7 +1274,7 @@
              assert_eq!(unsafe { run(code, &mut cpu, &mut bus, &mem, 0, block.len() as u32, false) }.0, block.len() as u32, "{paths:?}: {block:?}");
              let regs = |c: &Cpu| c.regs.map(|r| format!("{r:08x}"));
              assert_eq!((regs(&cpu), cpu.pc), (regs(&expected), expected.pc), "{paths:?} case {case}: {block:?}");
-@@ -3164,7 +3667,19 @@
+@@ -3164,7 +3670,19 @@
                  cases.push(Fast::LdPre { d, b, i, w, signed, inc: 0xffff_fffe });
              }
              for (d, i) in [(0, 11), (b, 11), (11, 11), (0, b)] { cases.push(Fast::LdPostR { d, b, i, w, signed }); }
@@ -1263,7 +1294,7 @@
              cases.push(Fast::St { s: 1, b: Base::Reg(b), off: 2, w });
              cases.push(Fast::St { s: 1, b: Base::Sp, off: 4, w });
              cases.push(Fast::StIdx { s: 1, b, i: 11, sh: 2, w });
-@@ -3194,9 +3709,11 @@
+@@ -3194,9 +3712,11 @@
              Fast::StW { s: 1, b: 8, off: 4 }, Fast::StWSp { s: 1, off: 8 },
              Fast::PopRets, Fast::PushRet, Fast::PopRet,
              Fast::CallR { r: 1 }, Fast::CallR { r: 8 }, Fast::GotoR { r: 2 }, Fast::GotoR { r: 9 },
@@ -1276,7 +1307,7 @@
          let mut jit = Jit::new(false).unwrap();
          for (j, mut fast) in cases.into_iter().enumerate() {
              for round in 0..24 {
-@@ -3235,6 +3752,215 @@
+@@ -3235,6 +3755,215 @@
          }
      }
  

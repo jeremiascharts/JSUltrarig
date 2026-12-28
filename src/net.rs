@@ -1,5 +1,5 @@
-// Files from the internet, over HTTPS, as Windows itself does it (WinHTTP: its certificates, its
-// proxy). Elsewhere, for the tests, `curl` does.
+// Files from the internet, over HTTPS, as the system itself does it, with its certificates and its proxy:
+// WinHTTP on Windows and `net.m` on a Mac. Elsewhere, for the tests, `curl` does.
 
 /// Reads `url` from its start to its end: `take` gets its bytes as they come.
 pub fn get(url: &str, take: &mut dyn FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
@@ -20,8 +20,32 @@ fn refused(host: &str, status: u32) -> String {
     }
 }
 
+/// Why there was no answer at all.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+enum Cut {
+    Silent,
+    Away,
+    Unsafe,
+    Other(i32),
+}
+
+fn cut(host: &str, why: Cut) -> String {
+    match why {
+        Cut::Silent => format!("{host} no contesta. Comprueba tu conexión a internet y vuelve a intentarlo."),
+        Cut::Away => {
+            format!("No hay conexión con {host}. Comprueba tu conexión a internet y vuelve a intentarlo.")
+        }
+        Cut::Unsafe => format!(
+            "La conexión con {host} no es segura. Comprueba la fecha y la hora del ordenador, y abre \
+             cualquier página en el navegador: hay redes que piden entrar antes de dejar pasar."
+        ),
+        Cut::Other(code) => format!("Falló la conexión con {host} (error {code}). Vuelve a intentarlo."),
+    }
+}
+
 #[cfg(windows)]
 mod system {
+    use super::{cut, Cut};
     use std::ffi::c_void;
     type Handle = *mut c_void;
 
@@ -72,19 +96,13 @@ mod system {
 
     fn failed(host: &str) -> String {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-        match code {
-            12002 => format!("{host} no contesta. Comprueba tu conexión a internet y vuelve a intentarlo."),
-            12007 | 12029 | 12030 => {
-                format!("No hay conexión con {host}. Comprueba tu conexión a internet y vuelve a intentarlo.")
-            }
-            12175 | 12157 | 12037 => {
-                format!(
-                    "La conexión con {host} no es segura. Comprueba la fecha y la hora de Windows, y abre \
-                     cualquier página en el navegador: hay redes que piden entrar antes de dejar pasar."
-                )
-            }
-            _ => format!("Falló la conexión con {host} (error {code}). Vuelve a intentarlo."),
-        }
+        let why = match code {
+            12002 => Cut::Silent,
+            12007 | 12029 | 12030 => Cut::Away,
+            12175 | 12157 | 12037 => Cut::Unsafe,
+            _ => Cut::Other(code),
+        };
+        cut(host, why)
     }
 
     pub fn get(
@@ -145,10 +163,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use std::{
-        io::Read,
-        process::{Command, Stdio},
-    };
+    use super::{cut, Cut};
 
     pub fn get(
         host: &str,
@@ -162,6 +177,54 @@ mod system {
             let file = file.map_err(|_| super::refused(host, 404))?;
             return file.chunks(64 << 10).try_for_each(take);
         }
+        ask(host, path, take)
+    }
+
+    #[cfg(all(target_os = "macos", not(simulated)))]
+    fn ask(
+        host: &str,
+        path: &str,
+        take: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        use std::ffi::{c_char, c_int, c_void, CString};
+        type Taking = extern "C" fn(*mut c_void, *const u8, usize) -> c_int;
+        extern "C" {
+            fn web_get(url: *const c_char, agent: *const c_char, take: Taking, with: *mut c_void) -> c_int;
+        }
+        struct With<'a>(&'a mut dyn FnMut(&[u8]) -> Result<(), String>, Result<(), String>);
+        extern "C" fn piece(with: *mut c_void, bytes: *const u8, n: usize) -> c_int {
+            // SAFETY: the `With` below, which waits, for one piece at a time; `bytes` has `n` of them.
+            let (with, bytes) = unsafe { (&mut *with.cast::<With>(), std::slice::from_raw_parts(bytes, n)) };
+            with.1 = (with.0)(bytes);
+            with.1.is_ok().into()
+        }
+        let text = |s: &str| CString::new(s).map_err(|e| e.to_string());
+        let (url, agent) = (text(&format!("https://{host}{path}"))?, text(super::AGENT)?);
+        let mut with = With(take, Ok(()));
+        // SAFETY: both texts and `with` live until it comes back, and by then nobody has them.
+        let end = unsafe { web_get(url.as_ptr(), agent.as_ptr(), piece, (&raw mut with).cast()) };
+        with.1?;
+        let why = match end {
+            0 => return Ok(()),
+            1.. => return Err(super::refused(host, end as u32)),
+            -1001 => Cut::Silent,
+            -1009 | -1006..=-1003 => Cut::Away,
+            -1206..=-1200 | -1022 => Cut::Unsafe,
+            _ => Cut::Other(end),
+        };
+        Err(cut(host, why))
+    }
+
+    #[cfg(not(all(target_os = "macos", not(simulated))))]
+    fn ask(
+        host: &str,
+        path: &str,
+        take: &mut dyn FnMut(&[u8]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        use std::{
+            io::Read,
+            process::{Command, Stdio},
+        };
         let mut curl = Command::new("curl")
             .args(["-fsSL", "--proto", "=https", "--connect-timeout", "15", "-A", super::AGENT])
             .arg(format!("https://{host}{path}"))
@@ -188,7 +251,7 @@ mod system {
         match end.code() {
             Some(0) => Ok(()),
             Some(22) => Err(super::refused(host, 404)),
-            _ => Err(format!("No hay conexión con {host}. Comprueba tu conexión a internet y vuelve a intentarlo.")),
+            _ => Err(cut(host, Cut::Away)),
         }
     }
 }
@@ -206,5 +269,17 @@ mod tests {
             let e = get(url, &mut |_| Ok(())).unwrap_err();
             assert!(e.contains("no es una dirección segura"), "{url}: {e}");
         }
+    }
+
+    #[test]
+    #[ignore = "asks the internet"]
+    fn github_answers() {
+        let mut n = 0;
+        let mut ask = |url| get(url, &mut |piece| { n += piece.len(); Ok(()) });
+        ask("https://github.com/robots.txt").unwrap();
+        assert!(ask("https://github.com/robots.txt/no").unwrap_err().contains("ya no tiene"));
+        assert!(ask("https://no.github.invalid/").unwrap_err().contains("No hay conexión"));
+        assert!(n > 100);
+        assert_eq!(get("https://github.com/robots.txt", &mut |_| Err("basta".into())).unwrap_err(), "basta");
     }
 }

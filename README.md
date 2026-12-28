@@ -1,8 +1,8 @@
 # JS UltraRig
 
-**UltraRig en el ordenador, sin pedalera.** Una app portable para Windows que hace de Tank-G V2 virtual. La primera vez se le instala el UltraRig oficial, como a una pedalera. Desde entonces se abre directamente en su editor, con la guitarra entrando y saliendo por una tarjeta de sonido ASIO.
+**UltraRig en el ordenador, sin pedalera.** Una app portable para Windows y Mac que hace de Tank-G V2 virtual. La primera vez se le instala el UltraRig oficial, como a una pedalera. Desde entonces se abre directamente en su editor, con la guitarra entrando y saliendo por una tarjeta de sonido.
 
-**[Descargar la app para Windows](https://github.com/jeremiascharts/JSUltrarig/releases/latest)**
+**[Descargar la app para Windows o para Mac](https://github.com/jeremiascharts/JSUltrarig/releases/latest)**
 
 Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de UltraRig**: cada uno lo descarga de su autor desde la app, o lo instala desde los paquetes oficiales.
 
@@ -15,18 +15,22 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 | Actualizar UltraRig | La app avisa de cada versión, la descarga, la prueba y pasa los bancos. Se puede volver a la anterior |
 | Varias pedaleras a la vez, y bancos sin límite | Funcionan |
 | Sonido en directo por ASIO | En uso en un Acer con procesador Intel y Windows 11. Con la 1.0.0, las cadenas más cargadas se cortaban allí de vez en cuando. La 1.1.0 calcula lo mismo con menos trabajo ([Velocidad](#velocidad)), y falta oírla en él |
-| La ventana | Probada en un Windows simulado, y en uso en ese Acer |
+| Sonido en directo en el Mac | Probado con tarjetas virtuales: lo que sale vuelve con el retardo que la app declara. Falta oírlo con una de verdad |
+| La ventana | En Windows, probada en uno simulado y en uso en ese Acer. En el Mac, probada con macOS 26 y 15, en procesadores de Apple e Intel |
 | Botones, perillas, pantalla, luces, Bluetooth y batería de la pedalera | No existen aquí. Se usa el editor |
 
-**Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo.
+**Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo. La app está hecha para macOS desde el 10.13, pero no se ha probado en ninguno anterior al 15.
 
 ## Usarla
 
-Hace falta Windows 10 u 11 de 64 bits y una tarjeta de sonido con su controlador ASIO. La app está en la [página de descargas](https://github.com/jeremiascharts/JSUltrarig/releases/latest), en un ZIP. También se puede hacer desde el código, como dice [Compilar y probar](#compilar-y-probar). No se instala: se extrae el ZIP entero y se abre `JS UltraRig.exe`. [LEEME.txt](LEEME.txt) explica los primeros pasos y qué hacer si algo no va bien. El programa no lleva firma digital: si Windows 11 tiene activado el Control inteligente de aplicaciones, no lo deja abrir.
+La app está en la [página de descargas](https://github.com/jeremiascharts/JSUltrarig/releases/latest), en un ZIP para cada sistema. También se puede hacer desde el código, como dice [Compilar y probar](#compilar-y-probar). No se instala.
+
+- **Windows** 10 u 11 de 64 bits, y una tarjeta de sonido con su controlador ASIO. Se extrae el ZIP entero y se abre `JS UltraRig.exe`. [LEEME.txt](LEEME.txt) explica los primeros pasos y qué hacer si algo no va bien. El programa no lleva firma digital: si Windows 11 tiene activado el Control inteligente de aplicaciones, no lo deja abrir.
+- **Mac** con macOS 10.13 o posterior, con procesador Intel o de Apple. Vale cualquier tarjeta que macOS reconozca, con entradas y salidas. No lleva la firma de pago de Apple, así que la primera vez hay que permitirla en los Ajustes del Sistema: [LEEME-MAC.txt](LEEME-MAC.txt) dice cómo. El editor de UltraRig necesita un navegador más nuevo que el que traen los sistemas antiguos (en general, macOS 12 y anteriores), y ahí la app lo abre en Chrome.
 
 En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedalera, con sus bancos, cómo se conectan, la entrada, la salida y el retardo total. Todo lo demás es el editor de UltraRig.
 
-La app guarda lo suyo en la carpeta `datos`, a su lado. Sólo usa internet para buscar y descargar UltraRig, desde el GitHub de su autor, y comprueba el SHA-256 que GitHub publica de cada archivo.
+La app guarda lo suyo en la carpeta `datos`: en Windows, a su lado; en el Mac, en `~/Library/Application Support/JS UltraRig`, o a su lado si ya hay una. La misma carpeta sirve en los dos. Sólo usa internet para buscar y descargar UltraRig, desde el GitHub de su autor, y comprueba el SHA-256 que GitHub publica de cada archivo.
 
 ## Más allá de la pedalera
 
@@ -91,9 +95,9 @@ Lo que ha cambiado en el motor:
 - **UltraRig** se lee de sus paquetes oficiales (`src/packages.rs`), que se guardan como vienen. La imagen se decodifica en memoria, como lo hace el controlador de flash del chip (`src/image.rs`), y se comprueba con sus propios CRC. No se modifica ni se guarda decodificada.
 - **Una versión nueva** se prueba entera antes de tocar nada (`src/app/install.rs`): arranca, contesta, encuentra los presets del banco más lleno y suena. Si no, no se instala. Cada versión tiene sus propios bancos, así que volver a la anterior los encuentra como estaban.
 - **Las pedaleras** suenan juntas en `src/rack.rs`, cada una en su hilo. Un cambio de banco se prepara aparte, mientras la de ahora sigue sonando.
-- **El audio** lo marca la tarjeta. Su aviso (`src/asio.rs`) sólo copia muestras a dos colas sin bloqueos (`src/live.rs`). Un hilo con prioridad de audio ejecuta el firmware en bloques de 64 muestras. No hay deriva ni remuestreo.
+- **El audio** lo marca la tarjeta. Su aviso (`src/asio.rs`, y `src/coreaudio.m` en el Mac) sólo copia muestras a dos colas sin bloqueos (`src/live.rs`). Un hilo con prioridad de audio ejecuta el firmware en bloques de 64 muestras. No hay deriva ni remuestreo.
 - **El editor** es la página de los paquetes oficiales, servida sin cambios desde el propio ordenador (`src/editor.rs`). Cree estar hablando con un puerto serie USB: al otro lado está el puerto USB emulado de la pedalera (`src/port.rs`).
-- **La ventana** (`src/window.c`) es WebView2, la pieza de Microsoft que viene con Windows 11. Muestra la página de la app (`src/ui/`), y dentro de ella los editores. Si no puede, la app se abre en el navegador.
+- **La ventana** (`src/window.c`) es WebView2, la pieza de Microsoft que viene con Windows 11. Muestra la página de la app (`src/ui/`), y dentro de ella los editores. En el Mac (`src/window.m`) es WKWebView, la del propio sistema. Si no puede, la app se abre en el navegador.
 - **Los bancos** se guardan mientras se toca, en un archivo nuevo que sustituye al anterior cuando está completo (`src/keep.rs`). Si no se puede (el disco está lleno, otro programa tiene cogido el archivo), se sigue intentando mientras la app esté abierta, aunque la pedalera ya tenga otro banco. Lo que se quita va a una papelera.
 - **Los fallos ajenos** no la dejan sin abrir (`src/guard.rs`). Si el controlador de la tarjeta o WebView2 cierran el programa, la siguiente vez arranca sin ellos y lo dice.
 
@@ -111,7 +115,7 @@ js-ultrarig-virtual --rig FIRMWARE.json --state mi.banco
 
 En Windows el programa no tiene consola: el primer ejemplo procesa el WAV sin mostrar respuestas ni errores, y el segundo no sirve.
 
-En macOS y Linux no hay ventana ni tarjeta: `js-ultrarig-virtual CARPETA` escribe la dirección de la app, para abrirla en Chrome o Edge.
+En macOS y Linux, `js-ultrarig-virtual CARPETA` no abre ventana ni tarjeta: escribe la dirección de la app, para mirarla en un navegador.
 
 ## Compilar y probar
 
@@ -129,7 +133,14 @@ rustup target add x86_64-pc-windows-gnullvm
 python3 package.py
 ```
 
-`package.py` deja en `target/` la carpeta de la app y su ZIP. No llevan nada de UltraRig.
+Para Mac, en un Mac, bastan las herramientas de línea de comandos de Apple:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+python3 package.py mac
+```
+
+`package.py` deja en `target/` la carpeta de la app y su ZIP (en `target/mac/` los del Mac). No llevan nada de UltraRig.
 
 ```sh
 cargo test --locked --workspace --release
@@ -141,7 +152,7 @@ python3 tests/app.py target/release/js-ultrarig-virtual PAQUETES
 ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig::
 ```
 
-Pasan las 333 pruebas del motor (335 en x86-64), las 89 de la app, las 12 de la app entera y las 10 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
+Pasan las 333 pruebas del motor (335 en x86-64), las 90 de la app, las 12 de la app entera y las 10 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
 
 ### Paquetes verificados
 

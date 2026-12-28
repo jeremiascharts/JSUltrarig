@@ -1,6 +1,6 @@
 # Especificación de continuación de JS UltraRig
 
-Actualización del 28 de diciembre de 2026, con la 1.1.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
+Actualización del 28 de diciembre de 2026, con la 1.2.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
 
 ## Dónde está el proyecto
 
@@ -11,8 +11,8 @@ Actualización del 28 de diciembre de 2026, con la 1.1.0 como referencia. El est
 | Una app portable que se abre en el editor, y a la que se le instala y se le actualiza UltraRig | Hecho en la 1.0.0, en uso en el Acer |
 | Ir más allá de la memoria de la Tank-G | Hecho hasta donde deja la licencia: varias pedaleras y bancos sin límite |
 | Que el límite sea el procesador del ordenador | Hecho: el de la Tank-G no frena nada, y el motor aprovecha mejor el del PC |
-| App para Mac, también para los antiguos | Lo siguiente |
-| Plugin para cualquier DAW | Después |
+| App para Mac, también para los antiguos | Hecho en la 1.2.0, para macOS 10.13 y posteriores. Probada en el 15 y en el 26; falta oírla con una tarjeta de verdad |
+| Plugin para cualquier DAW | Lo siguiente |
 | Una pedalera de verdad como tarjeta de sonido y botonera | Después |
 | Compararlo con una pedalera real | Sin hacer. Haría falta grabar la misma señal por las dos |
 
@@ -67,11 +67,20 @@ Actualización del 28 de diciembre de 2026, con la 1.1.0 como referencia. El est
 - **La tarjeta que se va y vuelve antes de 3 s avisa demasiado pronto:** la app aún no sabía que se había ido. Lo recuerda y vuelve a abrirla.
 - **Con el panel del controlador abierto no se le puede pedir otra sesión.** Se espera a que lo cierren. Y al despertar el equipo se empieza otra: no todos los controladores siguen por su cuenta.
 
+### El Mac
+
+- **Hasta macOS 26, WebKit no le cuenta a la página que una respuesta ha empezado hasta que trae algún byte.** La consola de la pedalera calla hasta que le preguntan, y el editor no preguntaba porque seguía esperando la conexión. Por eso empieza con un trozo que no dice nada (`BLANK`, en `src/editor.rs`). En el macOS 26 donde se desarrolló no se notaba: **la app hay que probarla en otro sistema más viejo.**
+- **La memoria del código compilado** es de sólo escribir o de sólo ejecutar para cada hilo en los procesadores de Apple (`MAP_JIT`). En los Intel, esas llamadas ni existen antes de macOS 11.
+- **El `curl` de los Mac de hacia 2018 no conoce los certificados que GitHub usa hoy,** y el sistema sí. Las descargas van por él (`src/net.m`).
+- **AppKit no hace caso a quien pide cerrar por segunda vez** mientras la página pregunta. La app lo recuerda y sale.
+- **Sin permiso para el micrófono, macOS entrega silencio y no avisa.** Se pide antes de abrir la tarjeta.
+- **Un programa que ya se ejecutó no se puede escribir encima:** el sistema recuerda la firma anterior y lo mata. Hay que escribir otro archivo y cambiarle el nombre.
+
 ## Estructura
 
 ```mermaid
 flowchart TD
-  T["Tarjeta ASIO"] <--> Q["Dos colas sin bloqueos"]
+  T["Tarjeta: ASIO o Core Audio"] <--> Q["Dos colas sin bloqueos"]
   Q <--> R["Las pedaleras, en serie o en paralelo"]
   R --- P["Cada una: UltraRig sin modificar en su chip emulado"]
   P --- B["Su banco"]
@@ -87,13 +96,13 @@ flowchart TD
 |---|---|
 | `src/app.rs`, `src/app/pedals.rs`, `src/app/install.rs` | La app sin su ventana: qué hay encendido, los bancos, instalar y cambiar de versión |
 | `src/site.rs`, `src/ui/app.*`, `src/http.rs` | La página de la app y el servidor local, sólo para este ordenador |
-| `src/window.c`, `src/window.rs` | La ventana de Windows |
+| `src/window.c`, `src/window.m`, `src/window.rs` | La ventana: la de Windows, la del Mac y lo que comparten |
 | `src/editor.rs`, `src/ui/editor.html`, `src/port.rs` | El editor oficial y el puerto serie que cree tener |
-| `src/packages.rs`, `src/releases.rs`, `src/net.rs` | Los paquetes oficiales: leerlos, saber cuáles hay, bajarlos |
+| `src/packages.rs`, `src/releases.rs`, `src/net.rs`, `src/net.m` | Los paquetes oficiales: leerlos, saber cuáles hay, bajarlos |
 | `src/firmware.rs`, `src/image.rs`, `src/rig.rs` | El firmware, su imagen y la pedalera que lo ejecuta |
-| `src/rack.rs`, `src/live.rs`, `src/sound.rs`, `src/asio.rs`, `src/meter.rs` | Las pedaleras juntas, las colas y el retardo, la tarjeta y sus formatos |
+| `src/rack.rs`, `src/live.rs`, `src/sound.rs`, `src/asio.rs`, `src/coreaudio.*`, `src/meter.rs` | Las pedaleras juntas, las colas y el retardo, la tarjeta y sus formatos |
 | `src/store.rs`, `src/keep.rs`, `src/migrate.rs`, `src/settings.rs` | La carpeta `datos`: versiones, bancos, pasarlos de una versión a otra, ajustes |
-| `src/guard.rs`, `src/system.rs` | Lo que podría cerrar el programa, y lo que se le pide a Windows |
+| `src/guard.rs`, `src/system.rs` | Lo que podría cerrar el programa, y lo que se le pide al sistema |
 | `vendor/tank.patch` | Los cambios en fm1-emu, incluido el compilador para x86-64 |
 
 ## Más allá de esto

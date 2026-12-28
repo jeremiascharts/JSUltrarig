@@ -1,0 +1,136 @@
+JS ULTRARIG
+UltraRig en el Mac, sin pedalera.
+
+
+LA PRIMERA VEZ
+
+1. Arrastra «JS UltraRig» a la carpeta Aplicaciones, o a donde quieras. Sólo la app: el resto de
+   esta carpeta son estas notas y las licencias.
+
+2. Ábrela. macOS dirá que no puede comprobarla, porque no lleva la firma de pago de Apple:
+     macOS 15 o posterior:  pulsa «Aceptar» y ve a Ajustes del Sistema, «Privacidad y seguridad».
+                            Abajo del todo, «Abrir igualmente».
+     macOS 14 o anterior:   haz clic en la app con la tecla Control pulsada, y «Abrir».
+   Sólo pasa la primera vez.
+
+3. Conecta la tarjeta de sonido. La guitarra, a la entrada de instrumento: en la M-Audio AIR 192|4
+   es la 2. Los auriculares o los altavoces, a la propia tarjeta, con el volumen bajo. Si tiene un
+   mando «USB/Direct», ponlo en USB. Si su fabricante da un controlador para el Mac, instálalo.
+
+4. La pedalera está vacía. Pulsa «Descargar e instalar UltraRig» (unos 20 MB). Sin internet:
+   «Instalar desde un archivo», y elige el paquete oficial de UltraRig para Windows y la Tank-G
+   v2, el que acaba en «-v2-win.zip». Lo trae todo.
+
+5. Se abren los Ajustes: elige la tarjeta y la entrada de la guitarra. macOS pregunta si la app
+   puede usar el micrófono: di que sí. Para él, la guitarra es un micrófono.
+
+Desde entonces, cada vez que abras la app aparece el editor de UltraRig con la guitarra sonando.
+
+Sin tarjeta también se puede probar: «Entrada y salida del Mac» usa las que tenga elegidas macOS.
+Ponte auriculares: el micrófono del Mac oye sus altavoces, y pitan.
+
+
+MACS ANTIGUOS
+
+La app funciona desde macOS 10.13, con procesador Intel o de Apple. El editor de UltraRig necesita
+un navegador más nuevo que el que traen los sistemas antiguos, en general macOS 12 y anteriores. Ahí
+la app lo abre en Chrome, Edge o el que tengas, y su ventana se queda con un aviso: déjala abierta
+mientras tocas. Si no tienes ninguno, instala Google Chrome. Para macOS 10.13 y 10.14, el último fue
+el 116, y sirve.
+
+
+TU PRIMER SONIDO
+
+Una pedalera nueva no trae presets: la guitarra pasa limpia hasta que haces uno.
+
+- Pulsa «+» en la cadena y elige un bloque: amplificadores, saturación, retardo, reverb...
+- Para una captura: bloque «Captura NAM A2», «Administrar capturas» y «Agregar capturas», o
+  suelta los archivos en esa ventana. Valen los .nam de tipo A2 (Lite) a 48 kHz, como los A2 de
+  tone3000.com.
+- Las cajas (IR) son archivos .wav.
+- Pulsa «Guardar». Si cierras la app con algo sin guardar, te pregunta.
+
+Los presets, las capturas y los ajustes quedan en la carpeta «datos» (más abajo).
+
+
+MÁS ALLÁ DE LA MEMORIA DE LA PEDALERA
+
+El firmware de UltraRig trae sus propios topes: por pedalera, 32 presets, 15 capturas, 8 cajas y
+16 bloques por preset. Su licencia no permite cambiarlo, así que la app los supera de dos formas:
+
+- Bancos, todos los que quieras. Cada uno es una memoria entera: 32 presets más, con sus
+  capturas y sus cajas. Haz clic en el nombre del banco, arriba a la izquierda, para crear,
+  duplicar, renombrar o importar.
+
+- Varias pedaleras a la vez, hasta 8 según el procesador. Pulsa «Añadir pedalera». Cada una suma
+  16 bloques, otra captura y su propia memoria.
+    Serie:     la salida de una entra en la siguiente.
+    Paralelo:  la guitarra entra en todas y se mezclan. En el menú de cada pedalera están su
+               nivel, su posición y su retraso.
+  En serie, cada pedalera añade entre 5 y 7 ms de retardo. Si en paralelo una lleva captura y la
+  otra no, pon un «Retraso» de 1,3 ms a la que no la lleva: así van juntas y no suenan huecas.
+  UltraRig 15 se adelanta 1,3 ms en el primer silencio, pasados unos veinte segundos. Una pedalera
+  que nunca calla (mucha ganancia y sin puerta de ruido) no lo hace: dales entonces 1,3 ms más de
+  «Retraso» a las otras.
+
+
+PEDALERA O TECLADO MIDI
+
+Elígelo en Ajustes, «Controlador MIDI». Los cambios de programa 0 a 31 cargan los presets 1A a
+8D. Lo demás se asigna en el panel MIDI del editor. Con varias pedaleras, les llega a todas.
+
+
+ACTUALIZAR ULTRARIG
+
+Cuando sale una versión nueva aparece un botón arriba. La app la descarga, comprueba que suena y
+pasa tus bancos. Si no funciona aquí, no la instala y todo sigue como estaba. Si no te convence, en
+Ajustes puedes volver a la anterior, con sus bancos como los dejaste.
+
+Actualiza siempre desde ahí, no desde la página del editor: esa actualiza pedaleras de verdad.
+
+
+ACTUALIZAR LA APP
+
+Ciérrala y pon la nueva en el sitio de la anterior. Tus bancos, tus ajustes y UltraRig se quedan
+como están. macOS vuelve a pedir los permisos de los pasos 2 y 5.
+
+
+SI ALGO NO VA BIEN
+
+- Chasquidos: en Ajustes, sube el búfer un paso. Además, con cada corte la app se da un poco más
+  de margen, y lo recuerda.
+- Notas retraso al tocar: baja el búfer a 64.
+- «Al límite»: enchufa el cargador, quita el «Modo de bajo consumo», o quita una pedalera.
+- «Sin sonido»: Ajustes dice por qué. Cierra los demás programas de sonido y «Volver a intentar».
+- No se oye la guitarra: es otra entrada, la ganancia de la tarjeta está a cero, o macOS no le deja
+  el micrófono. Eso está en Ajustes del Sistema, «Privacidad y seguridad», «Micrófono».
+- La tarjeta no aparece: la app necesita una con entradas y salidas. Si las tuyas son dos aparatos,
+  júntalos en «Configuración de Audio MIDI», con «Crear dispositivo agregado».
+- «No se pudo guardar»: el disco está lleno. La app lo sigue intentando: haz sitio y no la cierres
+  hasta que diga «Ya está guardado».
+- La ventana se queda en negro o en blanco: ciérrala y ábrela con la tecla Mayús pulsada. Se abre
+  en el navegador, y todo funciona igual.
+- Control + Comando + F pone la app a pantalla completa.
+
+
+LA CARPETA «DATOS»
+
+Aparece al instalar UltraRig, con tus bancos, tus ajustes y el propio UltraRig. Está en tu carpeta
+de usuario, en «Biblioteca/Application Support/JS UltraRig». Para verla: en el Finder, menú «Ir»,
+«Ir a la carpeta», y pega esto:
+
+  ~/Library/Application Support/JS UltraRig
+
+Para llevar la app en un disco USB con todo lo suyo, pon la app y su carpeta «datos» una al lado de
+la otra. Si la app ve una carpeta «datos» a su lado, usa ésa. Para empezar de cero, vale vacía.
+
+La carpeta «datos» del PC con Windows sirve aquí, y al revés: así pasas tus bancos de uno a otro.
+Los bancos que quitas van a «datos/papelera», no se borran.
+
+Si le das la app a alguien, dásela sin «datos»: UltraRig es de su autor, Manuel Aguirre, que lo
+publica gratis para uso personal y no comercial. Cada uno se lo instala. La app se puede usar,
+cambiar y compartir, pero no con fines comerciales: lo dice «licencias/JS UltraRig».
+
+La app sólo usa internet para buscar y descargar UltraRig. La página del editor es la de su
+autor, sin cambios: su botón «Enviar reporte» le escribe a él. No le cuentes ahí los fallos de
+esta app.

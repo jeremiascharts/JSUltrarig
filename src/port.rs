@@ -268,10 +268,40 @@ impl Port {
     }
 }
 
+/// The short messages in `bytes`, whole. A "still here" several times a second, a long one or a piece
+/// of it, and what is no message aren't for the pedals.
+pub fn messages(mut bytes: &[u8], mut each: impl FnMut(&[u8])) {
+    while let Some((&status, more)) = bytes.split_first() {
+        let n = match status {
+            0xc0..=0xdf | 0xf1 | 0xf3 => 2,
+            0x80..=0xef | 0xf2 => 3,
+            0xf6 | 0xf8 | 0xfa..=0xfc | 0xff => 1,
+            _ => 0,
+        };
+        let whole = bytes.get(..n).filter(|m| n > 0 && m[1..].iter().all(|b| *b < 0x80));
+        whole.into_iter().for_each(&mut each);
+        bytes = if whole.is_some() { &bytes[n..] } else { more };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const NOW: Duration = Duration::ZERO;
+
+    #[test]
+    fn whole_messages_are_taken_from_what_comes() {
+        let all = |bytes: &[u8]| {
+            let mut out = Vec::new();
+            messages(bytes, |m| out.push(m.to_vec()));
+            out
+        };
+        assert_eq!(all(&[0x90, 60, 100, 0]), [vec![0x90, 60, 100]], "as Windows gives one");
+        assert_eq!(all(&[0xc3, 5, 0, 0]), [vec![0xc3, 5]]);
+        assert_eq!(all(&[0xb0, 7, 1, 0xc0, 2, 0xf8]), [vec![0xb0, 7, 1], vec![0xc0, 2], vec![0xf8]]);
+        assert_eq!(all(&[0xf0, 0x7e, 1, 0xf8, 2, 0xf7, 0x80, 1, 2]), [vec![0xf8], vec![0x80, 1, 2]]);
+        assert_eq!(all(&[1, 2, 0xf7, 0xfe, 0x90, 60]), Vec::<Vec<u8>>::new());
+    }
 
     /// Repeats what it is told, while its console is open.
     #[derive(Default)]

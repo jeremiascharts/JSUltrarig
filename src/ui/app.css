@@ -7,7 +7,7 @@
   --signal: #63e0f5; --gold: #e3b862; --gold2: #f0cd84; --ink: #04191a; --brown: #231a06;
   --amber: #f0a33a; --red: #ef6a6e;
   --plain: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  /* the lettering of road signs and of pedals; it comes with Windows */
+  /* the lettering of road signs and of pedals: the first ones come with Windows, DIN with a Mac */
   --sign: "Bahnschrift Condensed", "Bahnschrift", "DIN Condensed", "Arial Narrow", sans-serif;
   color-scheme: dark;
 }

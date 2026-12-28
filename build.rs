@@ -4,8 +4,10 @@ fn main() {
     for file in ["src/window.c", "src/app.rc", "src/app.manifest", "src/app.ico", "vendor/webview2/WebView2.h"] {
         println!("cargo:rerun-if-changed={file}");
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => {}
+        Ok("macos") if std::env::var_os("CARGO_CFG_SIMULATED").is_none() => return mac(),
+        _ => return,
     }
     cc::Build::new()
         .file("src/window.c")
@@ -16,6 +18,17 @@ fn main() {
         println!("cargo:rustc-link-lib={lib}");
     }
     resources();
+}
+
+fn mac() {
+    let files = ["src/window.m", "src/coreaudio.m", "src/net.m"];
+    for file in files {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    cc::Build::new().files(files).flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("mac");
+    for name in ["Cocoa", "WebKit", "CoreAudio", "CoreMIDI", "AVFoundation"] {
+        println!("cargo:rustc-link-lib=framework={name}");
+    }
 }
 
 /// The icon, the manifest and what Explorer says of the file (`app.rc`). The program works the

@@ -16,6 +16,10 @@ const NEWS: Duration = Duration::from_secs(20);
 const BACK: usize = if cfg!(test) { 6 } else { 80 };
 /// What the page sends at a time, at most.
 const BODY: usize = 256 << 10;
+/// What a console's connection begins with, which says nothing (`ui/editor.html` skips it). Before
+/// macOS 26, WebKit doesn't tell the page that it is there until something comes, and a pedal waits to
+/// be asked.
+const BLANK: usize = 1024;
 
 /// Serves the editor of the pedal number `n` (from 0), from now until the program ends. `page`: a
 /// file of the page, by its name. Its address.
@@ -111,7 +115,8 @@ fn listen(t: &mut Talk, port: &Port, user: usize) {
         }
     }
     let _shut = Shut(port, user);
-    let mut cut = t.stream("application/octet-stream", &format!("X-User: {user}\r\n")).is_err();
+    let begun = t.stream("application/octet-stream", &format!("X-User: {user}\r\n"));
+    let mut cut = begun.and_then(|()| t.part(&[b' '; BLANK])).is_err();
     while !cut {
         cut = match port.receive(user, LOOK) {
             None => return,
@@ -169,6 +174,7 @@ mod tests {
         }
         let head = String::from_utf8(head).unwrap();
         assert!(head.contains("chunked") && head.contains("nosniff"));
+        assert_eq!(part(&mut s), ""); // (`BLANK`)
         let user = head.split("X-User: ").nth(1).unwrap().lines().next().unwrap();
         (s, user.to_string())
     }

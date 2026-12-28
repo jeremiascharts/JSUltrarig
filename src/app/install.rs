@@ -232,7 +232,7 @@ impl App {
                 // (it was damaged, so nobody could use them where they were)
                 format!(
                     "UltraRig {new} {empty}, así que empieza con un banco vacío. Los que tenía están \
-                     en «datos\\papelera»."
+                     en la carpeta «papelera» de los datos."
                 )
             } else if was == version {
                 format!("UltraRig {new} se ha instalado otra vez, con tus bancos.")

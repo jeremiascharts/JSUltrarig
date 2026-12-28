@@ -2,6 +2,10 @@
 // a change of card, or one that is unplugged, never stops the pedals.
 use crate::live::{self, LINK};
 
+/// A Mac's own microphone and speakers, or what is chosen in its settings, joined in one card. It isn't
+/// the one the app begins with: one beside the other, they howl.
+pub const OWN: &str = "Entrada y salida del Mac (usa auriculares)";
+
 /// Channels from 0; `buffer` in frames, 0 for what the driver says.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Choice {
@@ -101,26 +105,49 @@ fn guitar() -> &'static [i32] {
     &[]
 }
 
-/// Where there is no ASIO, a card that plays a file to nobody, at its pace: for the program to be
-/// looked at.
+#[cfg(all(target_os = "macos", not(simulated)))]
+#[path = "coreaudio.rs"]
+mod coreaudio;
+
+/// Where there is no ASIO: a Mac's cards, or one that plays a file to nobody, at its pace, for the
+/// program to be looked at (`main`: with a folder to look at).
 #[cfg(not(any(windows, simulated)))]
 pub mod asio {
     use super::{Choice, Has};
     use crate::live::{self, LINK};
 
+    #[cfg(target_os = "macos")]
+    use super::coreaudio as its;
+    #[cfg(target_os = "macos")]
+    fn looked_at() -> bool {
+        std::env::args_os().len() > 1
+    }
+
     const NAME: &str = "Guitarra de prueba";
     pub fn list() -> Vec<String> {
+        #[cfg(target_os = "macos")]
+        if !looked_at() {
+            return its::list();
+        }
         vec![NAME.into()]
     }
     pub fn panel() {
+        #[cfg(target_os = "macos")]
+        if !looked_at() {
+            return its::panel();
+        }
         LINK.note("Esta tarjeta no tiene un panel propio.");
     }
     pub fn play(
         choice: &Choice,
-        _: usize,
+        _reserve: usize,
         stop: &(dyn Fn() -> bool + Sync),
         tell: &(dyn Fn(&Has) + Sync),
     ) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if !looked_at() {
+            return its::play(choice, _reserve, stop, tell);
+        }
         if choice.card != NAME {
             return Err(format!("«{}» ya no está en este equipo. Elige otra tarjeta.", choice.card));
         }
@@ -131,6 +158,10 @@ pub mod asio {
         Ok(())
     }
     pub fn report() -> String {
+        #[cfg(target_os = "macos")]
+        if !looked_at() {
+            return its::report();
+        }
         String::new()
     }
 }

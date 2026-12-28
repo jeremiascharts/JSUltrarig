@@ -9,11 +9,11 @@ use crate::{
     http,
     keep::{self, Keeper},
     live::{self, LINK},
-    port::Port,
+    port::{self, Port},
     rack::{self, News, Order, Places, Rack},
     releases::{self, Release},
     settings::{self, Settings},
-    sound::{asio, Choice, Has, Now, Owner},
+    sound::{self, asio, Choice, Has, Now, Owner},
     store::Store,
     system,
 };
@@ -172,7 +172,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// The card to begin with, before anybody chooses one.
 fn likely(cards: &[String]) -> Option<&String> {
-    cards.iter().find(|c| c.to_lowercase().contains("m-audio")).or(cards.first())
+    let all = || cards.iter().filter(|c| *c != sound::OWN);
+    all().find(|c| c.to_lowercase().contains("m-audio")).or(all().next())
 }
 
 /// The input for a guitar, from 0. On the AIR 192|4 the first one is the microphone's.
@@ -446,17 +447,9 @@ impl App {
         self.fail(wrong);
     }
 
-    /// A short message for the pedals, as Windows gives them: its bytes from the lowest on.
-    pub fn midi(&self, message: u32) {
-        let bytes = message.to_le_bytes();
-        let n = match bytes[0] {
-            0xc0..=0xdf | 0xf1 | 0xf3 => 2,
-            0x80..=0xef | 0xf2 => 3,
-            // (a "still here" several times a second, and what is no message)
-            0..=0x7f | 0xf0 | 0xf4 | 0xf5 | 0xf7 | 0xf9 | 0xfd | 0xfe => return,
-            _ => 1,
-        };
-        self.ports.iter().for_each(|p| p.midi(&bytes[..n]));
+    /// What comes from the controller, for the pedals.
+    pub fn midi(&self, bytes: &[u8]) {
+        port::messages(bytes, |m| self.ports.iter().for_each(|p| p.midi(m)));
     }
 
     // ---- The window
@@ -545,10 +538,15 @@ impl App {
         let has = s.has.as_ref().filter(|(card, _)| *card == choice.card).map(|(_, h)| h.clone());
         let has = has.unwrap_or_else(|| Has::guess(choice));
         let (state, text) = match &s.now {
-            Now::Off if s.cards.is_empty() => (
+            Now::Off if cfg!(windows) && s.cards.is_empty() => (
                 "off",
                 "Windows no tiene ningún controlador ASIO de 64 bits. Instala el de tu interfaz: el \
                  de la AIR 192 está en m-audio.com.",
+            ),
+            Now::Off if cfg!(target_os = "macos") && s.cards.iter().all(|c| c == sound::OWN) => (
+                "off",
+                "No hay ninguna interfaz de sonido conectada. Conecta la tuya y aparecerá aquí. Sin ella \
+                 puedes usar la entrada y la salida del Mac, con auriculares.",
             ),
             Now::Off => ("off", ""),
             Now::Starting => ("starting", ""),
@@ -771,7 +769,7 @@ impl Owner for App {
         if let Now::On(has) = &now {
             s.has = Some((s.settings.sound.card.clone(), has.clone()));
         }
-        // (a cable that moved: Windows said that it was back before anybody knew that it had gone)
+        // (a cable that moved: the system said that it was back before anybody knew that it had gone)
         if matches!(now, Now::Error(_)) && s.plugged.take().is_some_and(|t| t.elapsed() < AGO) {
             self.choice.fetch_add(1, Release);
         }

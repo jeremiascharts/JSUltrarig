@@ -1,14 +1,15 @@
-JS UltraRig 1.1.0 | 28 de diciembre de 2026
+JS UltraRig 1.2.0 | 28 de diciembre de 2026
 Medido en un Mac (Apple M3), en ARM64 y en x86-64 (Rosetta), con los archivos oficiales de UltraRig
-alpha 15 y 14.1. La velocidad, también en cuatro PC de los que presta GitHub. Lo de la tarjeta ASIO, la
-ventana y la red, con un PC simulado y la 1.0.0: la 1.1.0 sólo cambia el motor. En el Acer no hay
-medidas (al final). No se ha comparado con una Tank-G real.
+alpha 15 y 14.1. La velocidad, también en cuatro PC de los que presta GitHub. La app para Mac, además, en
+dos Mac de GitHub. Lo de la tarjeta ASIO y la ventana de Windows, con un PC simulado y la 1.0.0: la 1.1.0
+sólo cambia el motor, y la 1.2.0 añade el Mac. En el Acer no hay medidas (al final). No se ha comparado
+con una Tank-G real.
 
 ========================================================================
 Pruebas automáticas · ARM64 y x86-64
 
 Motor (fm1-core, fm1-isa, fm1-soc)                333 en ARM64, 335 en x86-64
-App                                               89
+App                                               90
 App con el firmware de verdad                     6 con la alpha 15 y 4 con la 14.1
 App entera, usada como la usa su página           12
 Programas al azar, compilados contra el
@@ -82,6 +83,31 @@ Varias pedaleras
 
 Con el búfer de 128, sin contar la tarjeta: dos en serie, 14,7 ms; tres en serie o en paralelo con
 la reserva ya crecida por la carga del Mac, 28 a 39 ms. El retardo que muestra la app es el medido.
+
+========================================================================
+La app en el Mac
+
+                             Apple M3        Apple M2 Pro virtual   Intel i7-8700B virtual
+                             macOS 26.6      macOS 15.8 (GitHub)    macOS 15.8 (GitHub)
+La publicada se abre         sin probar      sí                     sí
+Instala UltraRig de la web   sí              sí                     sí
+El editor se conecta         sí              sí                     sí
+Cierra, y pregunta antes     sí              sí                     sí
+Con un WebKit que simula
+  ser antiguo, abre Chrome   sin probar      sí                     sí
+Cálculo en directo, preset
+  vacío (s por s de audio)   0,18 a 0,22     0,06 a 0,08            0,20 a 0,25
+
+En el M3 se probó una copia con otro nombre y una sonda dentro, y sin tarjeta. En los otros dos, la que
+se publica (que se abra) y la de la sonda (lo demás).
+
+Tarjetas virtuales BlackHole 0.7.1, de 2 y de 16 canales, con el búfer de 128: lo que sale vuelve por la
+entrada 512 muestras después (10,7 ms), y la app dice 512 (256 de las colas y 256 de la tarjeta). En el
+Intel, con la de 16 y tras tres cortes, 896, y la app dice 896: se había dado más margen.
+
+En el Intel, que es una máquina compartida, hubo 22 cortes (181 ms) en 79 s. Allí el sistema tarda a
+veces más de 2,7 ms en despertar a un programa que no calcula nada. Falta un Mac Intel de verdad.
+En los Mac de GitHub no hay otros sistemas: de macOS 10.13 a 14 no se ha probado nada.
 
 ========================================================================
 Cuando el ordenador no llega · con las colas de verdad y un motor de mentira

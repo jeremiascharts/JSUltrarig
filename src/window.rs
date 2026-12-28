@@ -1,7 +1,21 @@
-// The window's end in Rust: what `window.c` asks for, and what it is told. Where there is no window
-// of ours (another system, for the program to be looked at in a browser), the few things that need
-// one do what they can.
-#[cfg(any(windows, simulated))]
+// The window's end in Rust: what `window.c` asks for, or `window.m` on a Mac, and what it is told.
+// Where there is no window of ours (another system, or the program looked at in a browser), the few
+// things that need one do what they can.
+use std::sync::{Condvar, Mutex, PoisonError};
+
+static OVER: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Until the page says that it is over: for who has no window.
+pub fn stay_open() {
+    let over = OVER.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let _over = OVER.1.wait_while(over, |over| !*over).unwrap_or_else(PoisonError::into_inner);
+}
+fn over() {
+    *OVER.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
+    OVER.1.notify_all();
+}
+
+#[cfg(any(windows, simulated, target_os = "macos"))]
 mod its {
     use crate::{app::App, site, system};
     use std::{
@@ -30,6 +44,7 @@ mod its {
     }
     // SAFETY, all of them: they leave a message for the window, from any thread, and it may be gone.
     pub fn quit() {
+        super::over();
         unsafe { window_quit() }
     }
     pub fn wait() {
@@ -43,8 +58,23 @@ mod its {
     }
 
     /// Where the program is.
+    #[cfg(any(windows, simulated))]
     fn folder() -> PathBuf {
         std::env::current_exe().ok().and_then(|p| Some(p.parent()?.into())).unwrap_or_else(|| ".".into())
+    }
+
+    /// Where a Mac keeps what programs know, or beside the app if there is a folder `datos` there: to
+    /// carry it all along. (Not always beside: one that was downloaded runs from a copy nobody can write
+    /// in, until somebody moves it.)
+    #[cfg(not(any(windows, simulated)))]
+    fn folder() -> PathBuf {
+        // (JS UltraRig.app/Contents/MacOS/JS UltraRig)
+        let exe = std::env::current_exe().unwrap_or_default();
+        match exe.ancestors().nth(4) {
+            Some(beside) if beside.join("datos").is_dir() => beside.into(),
+            _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+                .join("Library/Application Support/JS UltraRig"),
+        }
     }
 
     /// Leaves `text` in the `cap` units of 16 bits there are at `out`, cut if it doesn't fit.
@@ -143,7 +173,16 @@ mod its {
     #[no_mangle]
     extern "C" fn app_midi(message: u32) {
         if let Some(app) = APP.get() {
-            app.midi(message);
+            app.midi(&message.to_le_bytes());
+        }
+    }
+
+    /// What comes from a Mac's MIDI: whole messages, or a piece of a long one.
+    #[no_mangle]
+    extern "C" fn app_midi_bytes(bytes: *const u8, n: usize) {
+        if let Some(app) = APP.get() {
+            // SAFETY: the caller's bytes, which are `n`.
+            app.midi(unsafe { std::slice::from_raw_parts(bytes, n) });
         }
     }
 
@@ -169,20 +208,10 @@ mod its {
     }
 }
 
-#[cfg(not(any(windows, simulated)))]
+#[cfg(not(any(windows, simulated, target_os = "macos")))]
 mod its {
-    use std::sync::{Condvar, Mutex, PoisonError};
-
-    static OVER: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
-
-    /// Until the page says that it is over.
-    pub fn stay_open() {
-        let over = OVER.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let _over = OVER.1.wait_while(over, |over| !*over).unwrap_or_else(PoisonError::into_inner);
-    }
     pub fn quit() {
-        *OVER.0.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        OVER.1.notify_all();
+        super::over();
     }
     pub fn wait() {}
     pub fn stay() {}

@@ -16,6 +16,7 @@
   const lost = () => new DOMException("The device has been lost.", "NetworkError");
   const sleep = ms => new Promise(done => setTimeout(done, ms));
   const TRIES = 10;                    // before a program that doesn't answer is taken for closed
+  const BLANK = 1024;                  // bytes that a connection begins with, and say nothing (editor.rs)
   let since = 0;                       // which time it is that the pedal is on. 0: it is off
   let answered = null;
   const first = new Promise(done => { answered = done; });
@@ -38,7 +39,9 @@
         if (this.#stop === stop) this.#stop = null;
         throw new DOMException("Failed to open serial port.", "NetworkError");
       }
-      let user = reply.headers.get("x-user"), from = reply.body.getReader();
+      let user, from, blank;
+      const take = reply => { user = reply.headers.get("x-user"); from = reply.body.getReader(); blank = BLANK; };
+      take(reply);
       let got = 0, put = 0;            // bytes, each way
       let left = false;                // the page wants no more of it
       // The browser cuts its connections when the computer goes to sleep, and the pedal is still as
@@ -48,28 +51,28 @@
       const join = () => joining ??= (async () => {
         for (let n = 0; n < TRIES && !left && !stop.signal.aborted; n++) {
           const reply = await reach(`?user=${user}&got=${got}`);
-          if (reply?.ok) {
-            user = reply.headers.get("x-user");
-            from = reply.body.getReader();
-          }
+          if (reply?.ok) take(reply);
           if (reply) return reply.ok;
           await sleep(300);
         }
         return false;
       })().finally(() => { joining = null; });
+      // (not one of bytes, as a real port's: Safari has none before its 26th, and it is read the same)
       this.readable = new ReadableStream({
-        type: "bytes",
         async pull(to) {
           for (;;) {
             const part = await from.read().catch(() => ({ done: true }));
             if (part.done && !await join()) throw lost();
             if (part.done) continue;
-            got += part.value.length;
-            return to.enqueue(part.value);
+            const said = part.value.subarray(blank);
+            blank -= part.value.length - said.length;
+            if (!said.length) continue;
+            got += said.length;
+            return to.enqueue(said);
           }
         },
         cancel: why => { left = true; return from.cancel(why); },
-      });
+      }, { highWaterMark: 0 });
       this.writable = new WritableStream({
         async write(bytes) {
           const at = put;
