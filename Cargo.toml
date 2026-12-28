@@ -7,15 +7,21 @@ version="0.6.1"
 license="MIT"
 [package]
 name="js-ultrarig-virtual"
-version="0.3.0"
+version="1.0.0"
 edition="2021"
 [dependencies]
 fm1-soc={path="vendor/fm1-soc"}
 fm1-core={path="vendor/fm1-core"}
 sha2="0.10"
+serde_json={version="1.0.149",default-features=false,features=["std"]}
+miniz_oxide={version="0.8.9",default-features=false,features=["with-alloc"]}
 [profile.release]
 strip=true
 [target.'cfg(windows)'.dependencies]
 azo={version="0.6.1",features=["host"]}
 [build-dependencies]
 cc="1"
+
+# (a PC made of our own stand-ins for Windows and its sound driver, for the tests on another system)
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(simulated)"] }

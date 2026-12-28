@@ -1,287 +1,461 @@
-// Input metering and opt-in dry diagnostics, isolated from guest execution.
+// The sound card, through its ASIO driver: what plays (`crate::live`) is played with it until it is
+// told to stop. When the driver asks to begin again (other buffers, another rate), only the driver
+// does: the pedals go on.
+use crate::{
+    live::{self, LINK},
+    meter,
+    sound::{Choice, Has},
+};
 use azo::{
-    driver::{Driver, Metadata},
+    driver::{Driver, Metadata, Proxy},
     dto::ChannelId,
     sys::*,
     Host,
 };
 use std::{
     ffi::c_void,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering::*},
-    time::Duration,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering::*},
+        Arc, OnceLock,
+    },
+    time::{Duration, Instant},
 };
-static CLOCK: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-static LAST_NS: AtomicUsize = AtomicUsize::new(0);
-static MAX_GAP_NS: AtomicUsize = AtomicUsize::new(0);
-static GAPS: AtomicUsize = AtomicUsize::new(0);
+
+const HZ: f64 = 48_000.;
+/// A driver that gives no sound for this long isn't there any more.
+const SILENCE: Duration = Duration::from_secs(3);
+/// A driver that wants to begin again may take this long to be ready.
+const PATIENCE: Duration = Duration::from_secs(8);
+/// A driver lets go of its card a moment after it is told to: nothing says when.
+const LET_GO: Duration = Duration::from_millis(300);
+/// A moment that lasts this long is one the computer has slept through.
+const SLEPT: Duration = Duration::from_secs(2);
+/// Beginning again this many times, with no more than this between them, is never ending.
+const TIMES: usize = 6;
+const OFTEN: Duration = Duration::from_secs(10);
+/// This many calls too late in a minute are likely to be heard.
+const MANY: usize = 10;
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// The most channels whose names are asked for.
+const CHANNELS: usize = 64;
+
+// What the callback works with: the driver gives it nothing to know whose it is.
+/// Frames in a page. 0: nothing plays.
 static FRAMES: AtomicUsize = AtomicUsize::new(0);
-static KIND: AtomicUsize = AtomicUsize::new(0);
-static PTR: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// The sample formats, in and out, as `meter` knows them.
+static FORMAT: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+/// The two pages of the input, the left output and the right one.
+static PAGE: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+static MUTE: AtomicBool = AtomicBool::new(false);
+/// The driver wants to begin again.
+static AGAIN: AtomicBool = AtomicBool::new(false);
 static CALLS: AtomicUsize = AtomicUsize::new(0);
-static INVALID: AtomicBool = AtomicBool::new(false);
-static STOP: AtomicBool = AtomicBool::new(false);
-static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
-static OUT: AtomicUsize = AtomicUsize::new(0);
-static CLIPS: AtomicUsize = AtomicUsize::new(0);
-static BAD: AtomicUsize = AtomicUsize::new(0);
-static SLOW: AtomicUsize = AtomicUsize::new(0);
-static MAX_NS: AtomicUsize = AtomicUsize::new(0);
-pub fn reset() {
-    STOP.store(false, Release)
+/// When the last call came and the longest between two (ns), and how many came very late.
+static LAST: AtomicUsize = AtomicUsize::new(0);
+static LONGEST: AtomicUsize = AtomicUsize::new(0);
+static LATE: AtomicUsize = AtomicUsize::new(0);
+/// That they are too many was said.
+static SAID: AtomicBool = AtomicBool::new(false);
+/// Somebody wants to see the driver's own settings.
+static PANEL: AtomicBool = AtomicBool::new(false);
+
+fn now() -> usize {
+    static CLOCK: OnceLock<Instant> = OnceLock::new();
+    CLOCK.get_or_init(Instant::now).elapsed().as_nanos() as usize
 }
-pub fn cancel() {
-    STOP.store(true, Release)
-}
-fn devices() -> &'static [Metadata] {
-    static LIST: std::sync::OnceLock<Vec<Metadata>> = std::sync::OnceLock::new();
-    LIST.get_or_init(|| Metadata::enumerate().unwrap_or_default())
-}
-pub fn list() -> Vec<String> {
-    devices()
-        .iter()
-        .map(|d| d.description.to_string_lossy().replace(['\r', '\n'], " "))
-        .collect()
-}
-unsafe extern "system" fn input(idx: i32, _: Bool) {
-    if !(0..=1).contains(&idx) {
-        INVALID.store(true, Release);
-        return;
-    }
+
+unsafe extern "system" fn switch(page: i32, _: Bool) {
     let n = FRAMES.load(Acquire);
-    if n == 0 {
+    if n == 0 || !(0..=1).contains(&page) {
         return;
     }
-    let p = PTR[idx as usize].load(Relaxed) as *const u8;
-    if p.is_null() {
-        return;
+    let time = now();
+    let gap = time.saturating_sub(LAST.swap(time, Relaxed));
+    if CALLS.load(Relaxed) > 0 {
+        LONGEST.fetch_max(gap, Relaxed);
+        // (twice their time and 2 ms: with few frames they come by the USB's own beat)
+        LATE.fetch_add(usize::from(gap > (2 * n + 96) * 1_000_000_000 / HZ as usize), Relaxed);
     }
-    let k = KIND.load(Relaxed);
-    if let Some(clock) = CLOCK.get() {
-        let now = clock.elapsed().as_nanos() as usize;
-        let prev = LAST_NS.swap(now, Relaxed);
-        if prev != 0 {
-            let gap = now.saturating_sub(prev);
-            MAX_GAP_NS.fetch_max(gap, Relaxed);
-            if gap > n * 2_000_000_000 / 48_000 {
-                GAPS.fetch_add(1, Relaxed);
-            }
-        }
-    }
-    let start = std::time::Instant::now();
-    let fmt = OUT.load(Relaxed);
-    let pages = if fmt != 0 {
-        // Negotiated disjoint writable pages live through stop().
-        let output = |channel: usize| {
-            std::slice::from_raw_parts_mut(
-                PTR[2 * channel + idx as usize].load(Relaxed) as *mut u8,
-                n * crate::meter::width(fmt),
-            )
-        };
-        Some((output(1), output(2), fmt))
-    } else {
-        None
+    let at = |channel: usize| PAGE[2 * channel + page as usize].load(Relaxed) as *mut u8;
+    let [from, to] = [0, 1].map(|i| FORMAT[i].load(Relaxed));
+    // SAFETY: `Card::open` saw that each page holds `n` frames of its format and that none shares
+    // anything with another. They live until the driver has stopped and `FRAMES` is 0.
+    let (input, out) = unsafe {
+        (
+            std::slice::from_raw_parts(at(0), n * meter::width(from)),
+            [1, 2].map(|c| std::slice::from_raw_parts_mut(at(c), n * meter::width(to))),
+        )
     };
-    let stats = crate::meter::route(
-        std::slice::from_raw_parts(p, n * crate::meter::width(k)),
-        k,
-        pages,
-        CALLS.load(Relaxed) * n,
-        STOP.load(Acquire) || INVALID.load(Acquire),
-    );
-    PEAK.fetch_max((stats.peak * 1e7) as usize, Relaxed);
-    CLIPS.fetch_add(stats.clips, Relaxed);
-    BAD.fetch_add(stats.invalid, Relaxed);
-    let ns = start.elapsed().as_nanos() as usize;
-    MAX_NS.fetch_max(ns, Relaxed);
-    if ns > n * 1_000_000_000 / 48000 {
-        SLOW.fetch_add(1, Relaxed);
+    LINK.turn(input, from, out, to, MUTE.load(Relaxed));
+    CALLS.fetch_add(1, Release);
+}
+
+unsafe extern "system" fn switch_at(time: *mut Time, page: i32, direct: Bool) -> *mut Time {
+    unsafe { switch(page, direct) };
+    time
+}
+
+unsafe extern "system" fn rate(hz: SampleRate) {
+    // (0: it follows a clock from outside it can't measure)
+    if hz != 0. && (hz - HZ).abs() > 1. {
+        AGAIN.store(true, Release);
     }
-    CALLS.fetch_add(1, Relaxed);
 }
-unsafe extern "system" fn timing(t: *mut Time, i: i32, b: Bool) -> *mut Time {
-    input(i, b);
-    t
-}
-unsafe extern "system" fn rate(_: SampleRate) {
-    INVALID.store(true, Release)
-}
-unsafe extern "system" fn msg(s: MessageSelector, v: i32, _: *const c_void, _: *const f64) -> i32 {
-    match s.0 {
-        1 => matches!(v, 2..=6) as i32,
-        2 => 2,
-        3..=6 => {
-            INVALID.store(true, Release);
+
+unsafe extern "system" fn message(
+    what: MessageSelector,
+    value: i32,
+    _: *const c_void,
+    _: *const f64,
+) -> i32 {
+    match what.0 {
+        1 => matches!(value, 2 | 3 | 5 | 6) as i32, // does the host know this one?
+        2 => 2,                                     // its ASIO version
+        3 | 4 => {
+            // begin again; other buffers, which is the same here
+            AGAIN.store(true, Release);
             1
         }
+        5 | 6 => 1, // it lost something, or its delay changed: nothing to do
         _ => 0,
     }
 }
+
 static CALLBACKS: Callbacks = Callbacks {
-    buffer_switch: input,
-    buffer_switch_time_info: timing,
+    buffer_switch: switch,
+    buffer_switch_time_info: switch_at,
     sample_rate_did_change: rate,
-    asio_message: msg,
+    asio_message: message,
 };
-pub fn check(index: usize, selection: i32, want: i32, monitor: bool) -> Result<String, String> {
-    let _guard = BUSY.try_lock().map_err(|_| "ASIO ocupado")?;
-    let ch = selection & 255;
-    let first = (selection >> 8) * 2;
-    let h = Host::new();
-    let all = devices();
-    let meta = all.get(index).ok_or("Selecciona un controlador ASIO")?;
-    let d = h.create_driver(&meta.clsid).map_err(|e| e.to_string())?;
-    if !d.init(None) {
-        return Err(format!("No se pudo iniciar ASIO. {:?}", d.last_error()));
-    }
-    let err = |e: azo::Error| format!("ASIO: {e}");
-    let sr = d.get_sample_rate().map_err(err)?;
-    let count = d.channel_counts().map_err(err)?;
-    let buf = d.buffer_size().map_err(err)?;
-    let mut r = format!(
-        "{}  ·  {} Hz\n{} entradas / {} salidas   |   Búfer preferido {} ({} a {})\n",
-        d.name().to_string_lossy(),
-        sr,
-        count.in_,
-        count.out,
-        buf.preferred,
-        buf.min,
-        buf.max
-    );
-    if sr != 48000. {
-        r += "Configura 48 kHz en el panel de M-Audio y repite. No se ha cambiado la frecuencia.";
-        return Ok(r);
-    }
-    let n = if want == 0 { buf.preferred } else { want };
-    if n < buf.min || n > buf.max || !(1..=16384).contains(&n) || ch < 0 || ch >= count.in_ {
-        return Ok(r + "Canal o búfer fuera de rango.");
-    }
-    let id = ChannelId {
-        input: true,
-        index: ch,
-    };
-    let info = d.channel_info(id).map_err(err)?;
-    let format = |ty: SampleType| match ty {
-        SampleType::PCM_I16_LSB => Ok(16),
-        SampleType::PCM_I24_LSB => Ok(24),
-        SampleType::PCM_I32_LSB => Ok(32),
-        SampleType::PCM_I32_LSB_24 => Ok(124),
-        SampleType::PCM_F32_LSB => Ok(132),
-        _ => Err("Formato ASIO no admitido."),
-    };
-    let k = format(info.sample_type)?;
-    let mut ids = vec![id];
-    let mut out = 0;
-    if monitor {
-        if first < 0 || first + 1 >= count.out {
-            return Err("Selecciona un par de salidas disponible.".into());
+
+fn name(driver: &Metadata) -> String {
+    driver.description.to_string_lossy().replace(['\r', '\n'], " ").trim().into()
+}
+
+/// The names of the cards there are now: those whose driver is installed.
+pub fn list() -> Vec<String> {
+    Metadata::enumerate().unwrap_or_default().iter().map(name).collect()
+}
+
+/// Shows the settings that the card's driver has of its own.
+pub fn panel() {
+    PANEL.store(true, Release);
+}
+
+/// As `meter` knows it.
+fn format(of: SampleType) -> Option<usize> {
+    Some(match of {
+        SampleType::PCM_I16_LSB => 16,
+        SampleType::PCM_I24_LSB => 24,
+        SampleType::PCM_I32_LSB => 32,
+        SampleType::PCM_I32_LSB_24 => 124,
+        SampleType::PCM_F32_LSB => 132,
+        _ => return None,
+    })
+}
+
+/// A driver with its buffers made, ready to start.
+struct Card {
+    driver: Arc<Proxy>,
+    name: String,
+    frames: usize,
+    formats: [usize; 2],
+    pages: [usize; 6],
+    /// The frames it says it delays the sound, in and out.
+    delay: usize,
+    has: Has,
+}
+
+impl Card {
+    fn open(host: &Arc<Host>, choice: &Choice) -> Result<Self, String> {
+        let all = Metadata::enumerate().unwrap_or_default();
+        let which = all.iter().find(|d| name(d) == choice.card).ok_or_else(|| {
+            format!("«{}» ya no está en este equipo. Elige otra tarjeta.", choice.card)
+        })?;
+        let name = name(which);
+        AGAIN.store(false, Release);
+        let driver = host
+            .create_driver(&which.clsid)
+            .map_err(|e| format!("No se pudo abrir «{name}»: {e}"))?;
+        if !driver.init(None) {
+            let why = driver.last_error();
+            return Err(format!(
+                "«{name}» no responde. Conecta la interfaz y cierra los programas que la usen. {}",
+                why.to_string_lossy()
+            )
+            .trim_end()
+            .into());
         }
-        for index in first..=first + 1 {
-            let port = ChannelId {
-                input: false,
-                index,
+        let failed = |what: &str| {
+            let text = format!("«{name}» no dice {what}");
+            move |e: azo::Error| format!("{text}: {e}")
+        };
+
+        let hz = || driver.get_sample_rate().map_err(failed("su frecuencia"));
+        let was = hz()?;
+        if (was - HZ).abs() > 1. {
+            // (what counts is what it says afterwards)
+            let _ = driver.can_sample_rate(HZ).and_then(|()| driver.set_sample_rate(HZ));
+            if (hz()? - HZ).abs() > 1. {
+                return Err(format!(
+                    "«{name}» está a {was} Hz y no se deja poner a 48000. Cierra los programas \
+                     que estén sonando o elige 48 kHz en su panel de control."
+                ));
+            }
+            LINK.note(&format!("«{name}» estaba a {was} Hz: ahora a 48000."));
+        }
+
+        let counts = driver.channel_counts().map_err(failed("sus canales"))?;
+        let names = |input: bool, all: i64| -> Vec<String> {
+            let name = |i: usize| {
+                let info = driver.channel_info(ChannelId { input, index: i as _ }).ok();
+                info.map_or(String::new(), |i| i.name.to_string_lossy().trim().into())
             };
-            let details = d.channel_info(port).map_err(err)?;
-            let f = format(details.sample_type)?;
-            if out != 0 && out != f {
-                return Err("El par requiere formatos iguales.".into());
+            (0..CHANNELS.min(all.max(0) as usize)).map(name).collect()
+        };
+        let has = Has::new(names(true, counts.in_ as i64), names(false, counts.out as i64));
+        let ids = [
+            (true, choice.input, counts.in_),
+            (false, choice.output, counts.out),
+            (false, choice.output + 1, counts.out),
+        ]
+        .map(|(input, index, all)| {
+            if index as i64 >= all as i64 {
+                return Err(format!(
+                    "«{name}» tiene {all} {}: elige otra.",
+                    if input { "entradas" } else { "salidas" }
+                ));
             }
-            out = f;
-            ids.push(port);
-            r += &format!("Salida {} · {:?}\n", index + 1, details.name);
+            Ok(ChannelId {
+                input,
+                index: index as _,
+            })
+        });
+        let [input, left, right] = ids;
+        let ids = [input?, left?, right?];
+        let mut formats = [0; 3];
+        for (id, f) in ids.iter().zip(&mut formats) {
+            let info = driver.channel_info(*id).map_err(failed("cómo es un canal"))?;
+            *f = format(info.sample_type)
+                .ok_or_else(|| format!("«{name}» usa un formato de audio que no se conoce."))?;
         }
-    }
-    r += &format!("Entrada {} · {:?}  |  {} muestras\n", ch + 1, info.name, n);
-    INVALID.store(false, Release);
-    CALLS.store(0, Relaxed);
-    PEAK.store(0, Relaxed);
-    for counter in [&CLIPS, &BAD, &MAX_NS, &SLOW] {
-        counter.store(0, Relaxed)
-    }
-    OUT.store(out, Relaxed);
-    let expected = ids.len();
-    let pages = unsafe { d.create_buffers(ids, n, &raw const CALLBACKS) }
-        .map_err(err)?
-        .collect::<Vec<_>>();
-    let mut spans = Vec::new();
-    if pages.len() != expected {
-        let _ = d.dispose_buffers();
-        return Err("Canales incompletos.".into());
-    }
-    for (j, page) in pages.iter().enumerate() {
-        let bytes = n as usize * crate::meter::width(if j == 0 { k } else { out });
-        for (i, &ptr) in page.iter().enumerate() {
-            let lo = ptr as usize;
-            let hi = lo.saturating_add(bytes);
-            if lo == 0 || hi - lo != bytes || spans.iter().any(|&(a, b)| lo < b && hi > a) {
-                let _ = d.dispose_buffers();
-                return Err("Páginas ASIO inválidas o superpuestas.".into());
+        if formats[1] != formats[2] {
+            return Err(format!("Esas dos salidas de «{name}» no van juntas: elige otras."));
+        }
+
+        // the frames asked for, or else what the driver prefers
+        let size = driver.buffer_size().map_err(failed("su búfer"))?;
+        let mut made = None;
+        for n in [choice.buffer as i64, size.preferred as i64] {
+            let fits = n >= size.min as i64 && n <= size.max as i64;
+            if !fits || !(1..=live::MOST as i64).contains(&n) {
+                continue;
             }
-            spans.push((lo, hi));
-            PTR[j * 2 + i].store(lo, Relaxed);
-        }
-    }
-    for page in pages.iter().skip(1) {
-        for &ptr in page {
-            unsafe {
-                std::ptr::write_bytes(ptr.cast::<u8>(), 0, n as usize * crate::meter::width(out))
+            // SAFETY: the callbacks are the program's own, for as long as it runs; the pages are
+            // used between `start` and `stop` only, and `Drop` gives them back.
+            match unsafe { driver.create_buffers(ids, n as _, &raw const CALLBACKS) } {
+                Ok(pages) => {
+                    made = Some((n as usize, pages.flatten().map(|p| p as usize).collect::<Vec<_>>()));
+                    break;
+                }
+                Err(_) => continue,
             }
         }
-    }
-    if let Ok(lat) = d.latencies() {
-        if lat.in_ >= 0 && lat.out >= 0 {
-            r += &format!(
-                "ASIO declara entrada {:.2} ms y salida {:.2} ms. Sin medición de ida y vuelta.\n",
-                crate::meter::period_ms(lat.in_ as usize),
-                crate::meter::period_ms(lat.out as usize)
-            );
+        let Some((frames, pages)) = made else {
+            return Err(format!(
+                "«{name}» no da un búfer que sirva (el suyo es de {}). Elige 256 o menos en su \
+                 panel de control.",
+                size.preferred
+            ));
+        };
+        let mut card = Self {
+            driver: Arc::new(driver),
+            name,
+            frames,
+            formats: [formats[0], formats[1]],
+            pages: [0; 6],
+            delay: 0,
+            has,
+        };
+        card.pages = card.check(&pages).ok_or("El controlador dio búferes que no valen.")?;
+        if let Ok(l) = card.driver.latencies() {
+            card.delay = (l.in_.max(0) + l.out.max(0)) as usize;
         }
+        card.has.buffer = card.frames;
+        Ok(card)
     }
-    CLOCK.get_or_init(std::time::Instant::now);
-    LAST_NS.store(0, Relaxed);
-    MAX_GAP_NS.store(0, Relaxed);
-    GAPS.store(0, Relaxed);
-    KIND.store(k, Relaxed);
-    FRAMES.store(n as usize, Release);
-    let run = d.start();
-    if run.is_ok() {
-        for _ in 0..(if monitor { 600 } else { 100 }) {
-            if INVALID.load(Acquire) || STOP.load(Acquire) {
-                break;
+
+    /// Bytes in a page of the channel `c`.
+    fn bytes(&self, c: usize) -> usize {
+        self.frames * meter::width(self.formats[c.min(1)])
+    }
+
+    /// Six pages, all of them there and each apart from the others.
+    fn check(&self, pages: &[usize]) -> Option<[usize; 6]> {
+        let pages: [usize; 6] = pages.try_into().ok()?;
+        let mut spans: Vec<_> = (0..6).map(|i| (pages[i], self.bytes(i / 2))).collect();
+        spans.sort_unstable();
+        let apart = spans.windows(2).all(|w| w[1].0 - w[0].0 >= w[0].1);
+        (spans[0].0 != 0 && apart).then_some(pages)
+    }
+
+    /// Plays until `stop` (false) or until the driver wants to begin again (true).
+    fn play(&self, stop: &(dyn Fn() -> bool + Sync)) -> Result<bool, String> {
+        for i in 0..6 {
+            PAGE[i].store(self.pages[i], Relaxed);
+            if i >= 2 {
+                // SAFETY: a page of the output (`check`), and nothing plays yet.
+                unsafe { std::ptr::write_bytes(self.pages[i] as *mut u8, 0, self.bytes(i / 2)) };
             }
-            std::thread::sleep(Duration::from_millis(50))
         }
+        FORMAT[0].store(self.formats[0], Relaxed);
+        FORMAT[1].store(self.formats[1], Relaxed);
+        MUTE.store(false, Relaxed);
+        CALLS.store(0, Relaxed);
+        LAST.store(now(), Relaxed);
+        FRAMES.store(self.frames, Release);
+        if let Err(e) = self.driver.start() {
+            FRAMES.store(0, Release);
+            return Err(format!("«{}» no empieza a sonar: {e}", self.name));
+        }
+        let (mut calls, mut since) = (0, Instant::now());
+        let (mut late, mut minute) = (LATE.load(Relaxed), Instant::now());
+        let end = loop {
+            let before = Instant::now();
+            std::thread::sleep(Duration::from_millis(30));
+            if stop() {
+                break Ok(false);
+            }
+            if before.elapsed() > SLEPT {
+                // (not every driver goes on by itself after that: it begins again, as if it had asked)
+                AGAIN.store(true, Release);
+            }
+            if PANEL.swap(false, AcqRel) {
+                // (some drivers only answer once it is closed)
+                let driver = self.driver.clone();
+                std::thread::spawn(move || {
+                    if driver.open_control_panel().is_err() {
+                        LINK.note("Esta tarjeta no tiene un panel propio.");
+                    }
+                });
+            }
+            // (with its panel open it may already ask, and be silent until it begins again. But it is
+            // still in there: there can't be another one until somebody closes it)
+            let panel = Arc::strong_count(&self.driver) > 1;
+            if AGAIN.load(Acquire) && !panel {
+                break Ok(true);
+            }
+            let made = CALLS.load(Acquire);
+            if made != calls || panel {
+                (calls, since) = (made, Instant::now());
+            } else if since.elapsed() > SILENCE {
+                break Err(format!(
+                    "«{}» dejó de dar sonido. Comprueba que está conectada.",
+                    self.name
+                ));
+            }
+            if minute.elapsed() > MINUTE {
+                (late, minute) = (LATE.load(Relaxed), Instant::now());
+            }
+            if LATE.load(Relaxed) - late >= MANY && !SAID.swap(true, Relaxed) {
+                LINK.note(
+                    "A la tarjeta le llega tarde su turno. Si oyes chasquidos, elige un búfer mayor \
+                     en Ajustes.",
+                );
+            }
+        };
+        MUTE.store(true, Release);
+        if end.is_ok() {
+            // (it fades out, and the driver still has to play that)
+            std::thread::sleep(Duration::from_millis(20 + 3 * self.frames as u64 / 48));
+        }
+        let _ = self.driver.stop(); // (it stops, or it isn't there)
+        FRAMES.store(0, Release);
+        end
     }
-    let cancelled = STOP.swap(true, AcqRel);
-    let stop = if run.is_ok() { d.stop() } else { Ok(()) };
-    FRAMES.store(0, Release);
-    let dispose = d.dispose_buffers();
-    run.map_err(err)?;
-    stop.map_err(err)?;
-    dispose.map_err(err)?;
-    let pk = PEAK.load(Relaxed) as f64 / 1e7;
-    r += &format!(
-        "{} callbacks   |   Pico {}\n",
+}
+
+impl Drop for Card {
+    fn drop(&mut self) {
+        FRAMES.store(0, Release);
+        let _ = self.driver.dispose_buffers();
+    }
+}
+
+/// Plays through a card until `stop`. `reserve`: the one to begin with. `tell`: what the card is
+/// like, each time it opens.
+pub fn play(
+    choice: &Choice,
+    reserve: usize,
+    stop: &(dyn Fn() -> bool + Sync),
+    tell: &(dyn Fn(&Has) + Sync),
+) -> Result<(), String> {
+    let end = with_a_card(choice, reserve, stop, tell);
+    std::thread::sleep(LET_GO); // (whatever comes next may want the same one)
+    end
+}
+
+fn with_a_card(
+    choice: &Choice,
+    reserve: usize,
+    stop: &(dyn Fn() -> bool + Sync),
+    tell: &(dyn Fn(&Has) + Sync),
+) -> Result<(), String> {
+    let host = Host::new();
+    let mut card = live::idle(&LINK, || {
+        Card::open(&host, choice).or_else(|_| {
+            // (another program, or the session before, may be letting go of it)
+            std::thread::sleep(2 * LET_GO);
+            Card::open(&host, choice)
+        })
+    })?;
+    PANEL.store(false, Relaxed);
+    LONGEST.store(0, Relaxed);
+    LATE.store(0, Relaxed);
+    SAID.store(false, Relaxed);
+    LINK.open(card.frames, reserve);
+    LINK.set_card(card.delay);
+    tell(&card.has);
+    let (mut choice, mut times, mut last) = (choice.clone(), 0, Instant::now());
+    loop {
+        let again = match card.play(stop) {
+            // (some say they can have those frames, and then don't play)
+            Err(_) if choice.buffer != 0 && CALLS.load(Relaxed) < 3 => {
+                choice.buffer = 0;
+                true
+            }
+            end => end?,
+        };
+        if !again {
+            return Ok(());
+        }
+        times = if last.elapsed() < OFTEN { times + 1 } else { 1 };
+        last = Instant::now();
+        if times > TIMES {
+            return Err(format!("«{}» se reinicia una y otra vez.", card.name));
+        }
+        drop(card);
+        card = loop {
+            std::thread::sleep(LET_GO);
+            match Card::open(&host, &choice) {
+                Ok(c) => break c,
+                Err(e) if last.elapsed() > PATIENCE || stop() => return Err(e),
+                Err(_) => {}
+            }
+        };
+        LINK.again(card.frames);
+        LINK.set_card(card.delay);
+        tell(&card.has);
+    }
+}
+
+/// How the card has behaved, for the log.
+pub fn report() -> String {
+    format!(
+        "{} entregas de la tarjeta, {} muy tarde (la mayor espera, {:.1} ms).",
         CALLS.load(Relaxed),
-        if pk > 0. {
-            format!("{:.1} dBFS", 20. * pk.log10())
-        } else {
-            "sin señal".into()
-        }
-    );
-    match CALLS.load(Relaxed) {
-      0=> r+="Sin entregas del controlador. No se pudo medir la entrada.\n",
-      1=> r+="Sólo llegó un búfer.\n",
-      _=> r+=&format!("Período esperado {:.2} ms  |  intervalo máximo {:.2} ms  |  intervalos > 2 períodos {}\n",crate::meter::period_ms(n as usize),MAX_GAP_NS.load(Relaxed) as f64 / 1e6,GAPS.load(Relaxed)),
-    }
-    if INVALID.load(Acquire) {
-        r += "Interrumpido por cambio de configuración.\n"
-    } else if cancelled {
-        r += "Medición detenida.\n"
-    }
-    r+=&format!("{} cuadros · {} muestras ≥ 0 dBFS · {} no finitas\nProceso máximo {:.3} ms · {} excesos de período\n",CALLS.load(Relaxed)*n as usize,CLIPS.load(Relaxed),BAD.load(Relaxed),MAX_NS.load(Relaxed) as f64/1e6,SLOW.load(Relaxed));
-    if monitor {
-        return Ok(r + "Monitor seco a −18 dB. Sin efectos ni grabación.");
-    }
-    Ok(r + "Sólo entrada. No se grabó audio ni se activaron las salidas.")
+        LATE.load(Relaxed),
+        LONGEST.load(Relaxed) as f64 / 1e6
+    )
 }

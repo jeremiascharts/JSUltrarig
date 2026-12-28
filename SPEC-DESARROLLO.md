@@ -1,63 +1,114 @@
-# Especificación de continuación de JS UltraRig Virtual
+# Especificación de continuación de JS UltraRig
 
-Actualización del 24 de diciembre de 2026. Documento de investigación y criterios de aceptación, no declaración de funcionalidades implementadas. Mantener el proyecto privado y tomar v0.2.0 como referencia. El destino sigue siendo un Acer Intel con aproximadamente 8 GB, Windows 11 x64 y M-Audio AIR 192 (variante pendiente de confirmar). Entrega única portable, pruebas físicas en ese Acer al final, sin Mac. Prioridad de fidelidad al UltraRig Alpha 14.1 auténtico y equilibrio entre estabilidad, calidad y latencia.
+Actualización del 28 de diciembre de 2026, con la 1.0.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
 
-El [informe del 26 de diciembre](lab/README.md) actualiza los resultados del perfil experimental y la ruta de audio. Se conserva la referencia histórica a continuación.
+## Dónde está el proyecto
+
+| Objetivo | Estado |
+|---|---|
+| Reproducir el funcionamiento de la Tank-G con UltraRig en un ordenador | Hecho, con la alpha 15 y la 14.1 |
+| Tocar en directo en el Acer | Hecho: la 1.0.0 va bien allí, según quien la usa. Faltan sus medidas |
+| Una app portable que se abre en el editor, y a la que se le instala y se le actualiza UltraRig | Hecho en la 1.0.0, en uso en el Acer |
+| Ir más allá de la memoria de la Tank-G | Hecho hasta donde deja la licencia: varias pedaleras y bancos sin límite |
+| Compararlo con una pedalera real | Sin hacer. Haría falta grabar la misma señal por las dos |
 
 ## Evidencia que no debe perderse
 
-- [RESULTADOS.txt](RESULTADOS.txt) y [src/boot.rs](src/boot.rs) registran los experimentos ya realizados. Revisarlos antes de alterar el cargador.
-- FM-1 V015 con el estado de arranque preparado alcanza ambos núcleos y 16 mitades de DMA. V099 de Tank-G V2 alcanza 99.997.015 instrucciones de CPU0 y 1.212.479 de CPU1 sin reinicios y sin DMA observado. UltraRig 14.1 termina con UnknownInstruction en 0x02000126 después de tres instrucciones aparentes. El JIT compiló cero instrucciones en esta última prueba. No se confirmó que esas tres instrucciones sean código auténtico.
-- El estado de fábrica no basta para cargar una partición de aplicación. Priorizar el contrato de arranque y la validez de la representación ejecutable. La entrada de V099 es una hipótesis para UltraRig. No asumir que falta un opcode, ni ampliar un decodificador a partir de datos no confirmados como código.
-- UltraRig utiliza el SDK WL82, FreeRTOS y periféricos específicos; el firmware y el editor son propietarios. No redistribuirlos, no modificar ni eludir protecciones. Obtener del autor una imagen o interfaz de simulación autorizada, su punto de entrada, mapa de memoria, estado inicial, requisitos de placa y especificaciones de E/S. Si no se dispone de ello, el motor auténtico permanece pendiente de verificación.
-- La documentación de Alpha 14 confirma 48 kHz, USB audio de 24 bits con salida seca/procesada, edición independiente, MIDI y hasta 16 bloques por sonido. La publicidad de reamp no confirma una entrada de audio USB al DSP; verificar el sentido de los flujos y el formato del ADC. El FM-1 modela una placa de sintetizador; su DMA de salida y sus ADC de perillas no demuestran una entrada de guitarra.
-- El código v0.2.0 enumera ASIO y mide una entrada durante cinco segundos. No hay salida ASIO ni puente de audio bidireccional. El monitor MIDI no controla presets. No hay motor de efectos, editor ni persistencia de presets validados.
+### El chip y el firmware
 
-## Alcance de una implementación integrada
+- **La imagen va codificada en la flash.** El bloqueo antiguo en 0x02000126 se debía a ejecutarla tal cual. La entrada (0x02000120) sale del directorio de la propia imagen.
+- **ALNK0:** canal 0 de salida, canal 1 de entrada, 64 cuadros por mitad, 48 kHz. Los bits 12 a 15 de CON0 indican la mitad de cada canal. Se deduce del código del firmware y del SDK público; falta confirmarlo en una pedalera.
+- **El reloj virtual se queda en 360 MHz** y sobra procesador: antes se acaba la memoria. No hace falta imitar los 396 MHz del ajuste del autor.
+- **El guardado silencia el sonido y no es del emulador.** El editor oficial guarda con `DO PSAVE…;SNAPSAVE 0…`, que calla 75 ms (120 si también escribe la escena).
+- **Las dos versiones bajan el sonido a silencio durante 8 ms** entre 6,5 y 6,9 s después de empezar a sonar. No es un corte ni es nuestro.
+- **Una pedalera con presets carga sola el último.** Lo que se mida para compararlo con otra cosa, en una vacía.
+- **Cargar un preset calla la pedalera unos 53 ms,** y es cuando más trabajo hay. Lo que llega tarde en ese silencio no se oye: ni cuenta como corte ni sube el retardo.
+- **En paralelo, una pedalera con captura y otra sin ella van separadas** 64 muestras en la alpha 15 y 128 en la 14.1. De ahí el «Retraso» de cada una. La alpha 15, además, acorta el suyo 64 muestras a los 17 s de sonar, en cuanto hay un silencio. La que no calla nunca se queda como estaba, y desde entonces va esas 64 por detrás de las otras.
+- **El laboratorio de la 0.3.0** (un programa de prueba propio para pi32v2 y los ensayos con el firmware de fábrica V099) está en el historial: [`lab/`](https://github.com/jeremiascharts/JSUltrarig/tree/3bb282d08e107ce348a7179d905117b1e1e1a3ca/lab). Usa órdenes que la 1.0.0 ya no tiene.
 
-| Área | Tarea y comprobación |
-|---|---|
-| Arranque e ISA | Cargar únicamente una imagen ejecutable autorizada y documentada, validar formato e identidad. Comparar estados y contadores del intérprete y el JIT con fixtures de código abierto o propios de prueba. Registrar la primera divergencia. Confirmar scheduler, CPU1 y estado estable antes de declarar arranque. |
-| Perfil Tank-G | Mapas separados de placa y SoC. Verificar RAM, flash, temporizadores, interrupciones, GPIO, configuración de reloj, watchdog, DMA y periféricos. La ausencia de DMA en V099 requiere investigación independiente. No inventar respuestas de hardware para aprobar una prueba. |
-| DSP y aceleradores | Inventario de operaciones efectivamente necesarias con documentación y fixtures autorizados. Reusar las unidades HW DSP/EQ/SRC ya modeladas; comparar precisión, saturación, redondeo, estados y entrega de IRQ con referencias. Optimizar kernels equivalentes y JIT x64 sólo después de verificar resultados. |
-| Audio bidireccional | Interfaz de procesamiento por bloques desacoplada de ASIO y editor. ADC/entrada del instrumento -> DSP real -> DAC/salida estéreo. Confirmar formato y reloj de cada periférico. Usar fixtures numéricas no musicales (silencio, impulso, rampas, constantes) y DI del usuario cuando la aporte. Contar muestras, detectar clips y desbordes, comprobar bypass y respuesta del motor. |
-| Tiempo real | Ampliar azo/ASIO a entrada y salida sincronizadas; preasignar búferes y usar colas acotadas de audio/control. El callback no realiza E/S de disco, red, esperas ni asignaciones. Validar desconexiones, cambios de frecuencia, inicio/parada, desbordamiento y recuperación con salida silenciosa segura. Seleccionar canal Hi-Z, par estéreo y tamaños admitidos por el driver. |
-| Persistencia | Estado por versión y perfil, archivos locales con guardado atómico y respaldo. Carga de los formatos/presets NAM A2-Lite e IR que admita el firmware auténtico mediante interfaz autorizada. Una caída no debe destruir el último estado válido. |
-| Editor y MIDI | Reusar el editor oficial sin cambios si su transporte está documentado y autorizado. Determinar si admite conexión local virtual sin driver externo. Validar puerto/handshake, lectura y escritura autorizadas, cambio de presets/escenas y sincronización bidireccional. Si no es compatible, usar controles propios de diseño distinto sólo con protocolo autorizado. MIDI CC/PC y red local opcional, con acceso local por defecto. |
-| Empaquetado | Rust y dependencia fm1-emu fijados, Cargo.lock, compilación reproducible Windows x64, avisos de licencias, SHA-256, ZIP portable, código privado. No incluir firmware o presets propietarios. Conservar README y resultados. |
+### El motor
 
-Diagrama de módulos (conceptual, no implementado).
+- **El intérprete es la referencia.** Cualquier mejora de velocidad tiene que dar el mismo sonido bit a bit, en ARM64 y en x86-64, y **con una captura cargada**: el peor fallo de la alpha 15 (ruido a todo volumen) sólo se oía en x86-64 y con captura.
+- **Una prueba de sonido tiene que alimentar la pedalera como lo hace una sesión:** encendido natural, órdenes, `go_live` y bloques de 64 muestras. De otra forma, los dos núcleos se reparten el trabajo en otros momentos y la huella cambia sin que haya ningún fallo.
+- **Un nivel correcto no demuestra que el audio lo sea.** Con uno de cada dos bloques en silencio, los picos y los contadores del firmware parecían normales. Hay que comparar la señal muestra a muestra.
+- **Quien lee un indicador puede estar lejos de quien lo escribe.** El código compilado sólo guarda los indicadores (acarreo, cero…) que alguien lee después, y `flags_read_later` busca a ese lector hasta 32 instrucciones más allá: por los saltos, por las partes de un `if` que se saltan y en la vuelta siguiente de un `rep`. Con 8 bastaba para otros firmwares. UltraRig, al apagar o encender un bloque que está sonando, resta números de 64 bits en dos mitades separadas por hasta 14 instrucciones, y `reverb2`, `drip` y `halllite` sonaban distinto en cuanto ese código se compilaba. **Una prueba de sonido tiene que apagar y encender bloques, no sólo dejarlos puestos.**
+- **Un fallo dentro del hardware emulado no puede atravesar el código compilado.** Espera en `Ctx::panic` y sigue al salir de él. Así cae una pedalera y no el programa.
+
+### La página del editor
+
+- **Un puerto (un origen) por pedalera.** Dos páginas del mismo origen se quitan la pedalera una a otra. Los puertos no cambian de una vez a otra: lo que la página recuerda va con su dirección.
+- **Nunca se le envía un `beforeunload` inventado:** cierra el puerto y deja un editor muerto. Se le pregunta por su nombre si hay algo sin guardar (`src/ui/editor.html`).
+- **Se queda con el teclado al reconectar.** Que la ventana pierda el foco no es un clic en el editor.
+- **Al dormir el equipo, el navegador corta sus conexiones y la pedalera sigue igual.** La página no puede enterarse: compara el reloj de la pedalera con el de verdad, la toma por reiniciada y olvida lo que falta por guardar. El puente sigue por donde iba (`src/port.rs`, `resume`), y la app pregunta antes de cerrar a cada página que llega hasta que una contesta.
+- **Un cambio de banco que falla deja su editor suelto:** había soltado la pedalera antes de pedirlo. Se le dice como si la hubieran desenchufado un momento (`again`).
+- **Fuera de la vista tiene que creer que lo está,** o sigue preguntando a la pedalera.
+- **Su aviso de versión nueva se apaga:** actualiza pedaleras de verdad. Aquí actualiza la app.
+
+### Las versiones de UltraRig
+
+- **Su autor cambia archivos ya publicados.** La misma versión con otros archivos se ofrece como «corregida». Si con ellos no se leen sus bancos, no se instala: no habría versión anterior a la que volver.
+- **El nombre de una versión descargada es el de su publicación,** no el que dice su página. Si no coincidieran, se ofrecería para siempre.
+- **Los programas de otra versión se comparan por su nombre** antes que por su número M: un día puede numerarse de otra manera.
+- **Del editor se guarda todo lo que lo acompaña,** no sólo lo que pide la página de hoy. Si una página futura no dice si queda algo sin guardar, se le pregunta a la persona.
+
+### Windows
+
+- **La 0.5.0 en el Acer** abrió la AIR 192, recibió y entregó audio, y calculaba unos 3,7 s por segundo en los primeros 0,8 s.
+- **El controlador ASIO y WebView2 son código ajeno dentro del programa.** `src/guard.rs` apunta cada intento antes de hacerlo.
+- **Un antivirus abre cada archivo recién escrito,** y mientras lo mira no deja darle su nombre, y alguno ni leerlo. Todo lo que se acaba de escribir se lee, se mueve y se borra insistiendo un momento (`src/keep.rs`, `insist`). Al guardar se insiste sólo con el nombre (`put`): escrito otra vez, lo volvería a abrir y no se guardaría nunca.
+- **Un motor que va muy justo no recupera lo atrasado.** Con una carga de 1,01 esperaba 50 s en silencio hasta rendirse. Por eso a los 50 ms de silencio se vacían las colas y se sigue desde ahí.
+- **Lo que vuelve tras un hueco es otro trozo del sonido.** Si empieza antes de que el anterior se haya apagado del todo, se oye un salto.
+- **La tarjeta que se va y vuelve antes de 3 s avisa demasiado pronto:** la app aún no sabía que se había ido. Lo recuerda y vuelve a abrirla.
+- **Con el panel del controlador abierto no se le puede pedir otra sesión.** Se espera a que lo cierren. Y al despertar el equipo se empieza otra: no todos los controladores siguen por su cuenta.
+
+## Estructura
 
 ```mermaid
 flowchart TD
-  A["M-Audio ASIO"] --> B["Entrada y salida de audio"]
-  B --> C["ADC / DAC virtuales"]
-  C --> D["UltraRig autorizado"]
-  D --- E["CPU, DSP y periféricos"]
-  F["Editor y MIDI"] --> G["Transporte autorizado"]
-  G --> D
-  D --- H["Estado persistente"]
+  T["Tarjeta ASIO"] <--> Q["Dos colas sin bloqueos"]
+  Q <--> R["Las pedaleras, en serie o en paralelo"]
+  R --- P["Cada una: UltraRig sin modificar en su chip emulado"]
+  P --- B["Su banco"]
+  V["Ventana: la página de la app"] --- E["Un editor oficial por pedalera"]
+  E <--> S["Puerto serie emulado"]
+  M["Controlador MIDI"] --> S
+  S <--> P
+  G["GitHub del autor, o un archivo"] --> I["Instalar y actualizar"]
+  I --> P
 ```
 
-## Medición y límites
+| Archivo | Qué hace |
+|---|---|
+| `src/app.rs`, `src/app/pedals.rs`, `src/app/install.rs` | La app sin su ventana: qué hay encendido, los bancos, instalar y cambiar de versión |
+| `src/site.rs`, `src/ui/app.*`, `src/http.rs` | La página de la app y el servidor local, sólo para este ordenador |
+| `src/window.c`, `src/window.rs` | La ventana de Windows |
+| `src/editor.rs`, `src/ui/editor.html`, `src/port.rs` | El editor oficial y el puerto serie que cree tener |
+| `src/packages.rs`, `src/releases.rs`, `src/net.rs` | Los paquetes oficiales: leerlos, saber cuáles hay, bajarlos |
+| `src/firmware.rs`, `src/image.rs`, `src/rig.rs` | El firmware, su imagen y la pedalera que lo ejecuta |
+| `src/rack.rs`, `src/live.rs`, `src/sound.rs`, `src/asio.rs`, `src/meter.rs` | Las pedaleras juntas, las colas y el retardo, la tarjeta y sus formatos |
+| `src/store.rs`, `src/keep.rs`, `src/migrate.rs`, `src/settings.rs` | La carpeta `datos`: versiones, bancos, pasarlos de una versión a otra, ajustes |
+| `src/guard.rs`, `src/system.rs` | Lo que podría cerrar el programa, y lo que se le pide a Windows |
+| `vendor/tank.patch` | Los cambios en fm1-emu, incluido el compilador para x86-64 |
 
-48 kHz es la frecuencia inicial acordada. Los períodos de bloque de 64/128/256 muestras son 1,33/2,67/5,33 ms por entrega; la latencia física ida y vuelta incluye conversores, driver, colas y DSP. Empezar por 128 o el tamaño preferido del controlador, con 64 si es estable. Objetivo de aceptación propuesto: ida y vuelta física <= 15 ms, ideal <= 10 ms, sin interrupciones observadas en una sesión de 30 min con cadena representativa y cambios de escena. Son objetivos sujetos al Acer, no resultados. Registrar máxima latencia de callback, percentiles, número de underruns/overruns, carga de CPU y memoria, tiempo de recuperación y versión del controlador. Verificar por loopback físico al final.
+## Más allá de esto
 
-Los límites de un firmware incluyen capacidad de CPU, RAM/direcciones y constantes internas. La RAM y la potencia del portátil no amplían automáticamente la memoria direccionable del invitado ni la cantidad máxima de efectos, capturas y presets. Primero lograr fidelidad con los límites originales. Luego, optimizar la emulación en el host; cualquier ampliación de estructuras o límites de UltraRig exige colaboración y permiso del autor.
+La memoria, los bloques por preset, las capturas y el retardo interno son constantes de UltraRig. Su licencia (PolyForm Strict) no permite modificarlo ni hacer obras basadas en él. El único camino que queda es acordarlo con su autor. Copiar sus algoritmos leyendo el firmware no sirve: sería una obra basada en él.
 
-## Método para ahorrar repetición
+## Reglas
 
-- Consolidar una sola entrega, con dependencias técnicas internas. No pedir aprobaciones por cada componente.
-- Conservar referencias y hashes, revisión del emulador, comandos, casos, tiempos, logs y motivo de fallo. Usar pruebas de regresión dirigidas cuando cambia un módulo; ejecutar toda la batería al validar una candidata final.
-- Preparar fixtures sintéticas que no dependan de firmware externo y ejecutar controles de firmware sólo cuando aporten evidencia nueva. Convertir fallos demostrados en pruebas automatizadas. No diagnosticar otra vez resultados ya documentados.
-- Mantener dos niveles de pruebas: tests unitarios/integración offline, y una única sesión física final con Acer y AIR 192 (driver oficial, modelo exacto, medición de latencia y estabilidad).
-- Automatizar, cuando se implemente, un comando de validación que genere un informe legible y JSON con identificación del build, huellas, etapas alcanzadas, métricas y fallos. Una prueba que reproduce el bloqueo de UltraRig se considera regresión verificada, jamás arranque exitoso.
-- Puede desarrollarse en este mismo esfuerzo la infraestructura independiente del firmware (transporte PCM, pruebas, persistencia, diagnóstico). No declarar terminado el producto ni construir una segunda interfaz completa hasta tener un motor auténtico utilizable. Si la información autorizada no existe, documentar el impedimento y solicitarla antes de gastar esfuerzo en hipótesis repetidas.
+- No redistribuir ni modificar el firmware, el editor ni los paquetes. La imagen decodificada no se escribe en disco.
+- En el emulador sólo entran mejoras generales. Nada de listas, direcciones ni fragmentos sacados del código de UltraRig, tampoco en las pruebas.
+- Convertir en prueba automática cada fallo demostrado. Pasar toda la batería, en los dos procesadores, al cerrar una versión.
+- No inventar respuestas de hardware para que pase una prueba.
+- Una sola entrega terminada, sin versiones de prueba para quien toca.
 
-## Referencias públicas consultadas
+## Lo que falta medir
 
-- [UltraRig Alpha 14.1](https://github.com/manuaguirre9/ultrarig/releases/tag/alpha14.1), [NOTICE](https://github.com/manuaguirre9/ultrarig/blob/main/NOTICE.md), [licencia](https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md).
-- [Características y audio USB de UltraRig](https://ultrarig.app/es/).
-- [Documentación stock de fm1-emu](https://github.com/joakimeriksson/fm1-emu/blob/master/docs/stock-firmware.md), [código y arquitectura](https://github.com/joakimeriksson/fm1-emu), [releases](https://github.com/joakimeriksson/fm1-emu/releases).
-- [Audio de FM-1](https://fm1-dev.github.io/wiki/Audio-Output.html), [cadena de arranque](https://fm1-dev.github.io/wiki/Boot-Chain-and-Bootloaders.html), [controles de placa](https://fm1-dev.github.io/wiki/Controls.html).
-- [Compatibilidad oficial M-Audio Windows 11](https://support.m-audio.com/en/support/solutions/articles/69000810071-m-audio-windows-11-compatibility).
+En el Acer, los Ajustes de la app muestran el cálculo, los cortes y el retardo, y `datos/registro.txt` guarda los de cada sesión. El retardo real de ida y vuelta se mide con un cable de la salida a la entrada.
+
+## Referencias públicas
+
+- [UltraRig](https://github.com/manuaguirre9/ultrarig/releases), [avisos](https://github.com/manuaguirre9/ultrarig/blob/main/NOTICE.md), [licencia](https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md) y [página del proyecto](https://ultrarig.app/es/).
+- [fm1-emu](https://github.com/joakimeriksson/fm1-emu) y su [documentación del firmware de fábrica](https://github.com/joakimeriksson/fm1-emu/blob/master/docs/stock-firmware.md).
+- [Audio de la FM-1](https://fm1-dev.github.io/wiki/Audio-Output.html), [cadena de arranque](https://fm1-dev.github.io/wiki/Boot-Chain-and-Bootloaders.html) y [controles](https://fm1-dev.github.io/wiki/Controls.html).
+- [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/) y [compatibilidad de M-Audio con Windows 11](https://support.m-audio.com/en/support/solutions/articles/69000810071-m-audio-windows-11-compatibility).

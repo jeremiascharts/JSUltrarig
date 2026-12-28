@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<title>Editor de UltraRig</title>
+<style>
+  html { background: #071819; color: #a9c0bc; font: 16px/1.5 system-ui, sans-serif }
+  p { margin: 20vh auto; max-width: 28em; text-align: center }
+</style>
+<p id="say">Abriendo el editor de UltraRig…</p>
+<script>
+// Gives this window a serial port with the emulated pedal at its other end, and then becomes
+// UltraRig's own editor, exactly as its author publishes it.
+(async () => {
+  "use strict";
+  const PEDAL = { usbVendorId: 0x3654, usbProductId: 0x0001 };
+  const lost = () => new DOMException("The device has been lost.", "NetworkError");
+  const sleep = ms => new Promise(done => setTimeout(done, ms));
+  const TRIES = 10;                    // before a program that doesn't answer is taken for closed
+  let since = 0;                       // which time it is that the pedal is on. 0: it is off
+  let answered = null;
+  const first = new Promise(done => { answered = done; });
+
+  class SerialPort extends EventTarget {
+    readable = null;
+    writable = null;
+    #stop = null;
+    getInfo() { return { ...PEDAL }; }
+    async getSignals() { return { clearToSend: true, dataCarrierDetect: true, dataSetReady: true, ringIndicator: false }; }
+    async setSignals() {}
+    async forget() {}
+    #bye = null;
+    async open() {
+      if (this.#stop) throw new DOMException("The port is already open.", "InvalidStateError");
+      const stop = this.#stop = new AbortController();
+      const reach = how => fetch("serial" + how, { signal: stop.signal, cache: "no-store" }).catch(() => null);
+      const reply = await reach("");
+      if (!reply?.ok) {
+        if (this.#stop === stop) this.#stop = null;
+        throw new DOMException("Failed to open serial port.", "NetworkError");
+      }
+      let user = reply.headers.get("x-user"), from = reply.body.getReader();
+      let got = 0, put = 0;            // bytes, each way
+      let left = false;                // the page wants no more of it
+      // The browser cuts its connections when the computer goes to sleep, and the pedal is still as
+      // it was. This one goes on where it was, and the page isn't told: it would forget what is
+      // unsaved. False: the pedal is off, or another window has it.
+      let joining = null;
+      const join = () => joining ??= (async () => {
+        for (let n = 0; n < TRIES && !left && !stop.signal.aborted; n++) {
+          const reply = await reach(`?user=${user}&got=${got}`);
+          if (reply?.ok) {
+            user = reply.headers.get("x-user");
+            from = reply.body.getReader();
+          }
+          if (reply) return reply.ok;
+          await sleep(300);
+        }
+        return false;
+      })().finally(() => { joining = null; });
+      this.readable = new ReadableStream({
+        type: "bytes",
+        async pull(to) {
+          for (;;) {
+            const part = await from.read().catch(() => ({ done: true }));
+            if (part.done && !await join()) throw lost();
+            if (part.done) continue;
+            got += part.value.length;
+            return to.enqueue(part.value);
+          }
+        },
+        cancel: why => { left = true; return from.cancel(why); },
+      });
+      this.writable = new WritableStream({
+        async write(bytes) {
+          const at = put;
+          put += bytes.length;
+          for (let n = 0; n < TRIES && !stop.signal.aborted; n++) {
+            const its = user;
+            const sent = await fetch(`serial?user=${its}&at=${at}`, { method: "POST", body: bytes }).catch(() => null);
+            if (sent?.ok) return;
+            if (joining) await joining;
+            else if (!sent) await sleep(300);
+            else if (its === user) break;
+          }
+          throw lost();
+        },
+      });
+      this.#bye = () => fetch("serial?user=" + user, { method: "DELETE" }).catch(() => null);
+    }
+    async close() {
+      if (!this.#stop) return;
+      this.#stop.abort();
+      this.#stop = this.readable = this.writable = null;
+      await this.#bye();
+    }
+  }
+  const port = new SerialPort();
+
+  const serial = new EventTarget();
+  serial.getPorts = async () => { await first; return since ? [port] : []; };
+  serial.requestPort = async () => {
+    await first;
+    // (not "NotFoundError": the page would take it for a first use, and explain how to install UltraRig)
+    if (!since) throw new DOMException("La pedalera todavía se está encendiendo. Espera un momento.", "OperationError");
+    return port;
+  };
+  const tell = what => {
+    const event = new Event(what);
+    Object.defineProperty(event, "target", { value: port });
+    serial.dispatchEvent(event);
+  };
+  Object.defineProperty(navigator, "serial", { value: serial, configurable: true });
+  Object.defineProperty(window, "SerialPort", { value: SerialPort, configurable: true, writable: true });
+
+  /* ---- what the window that shows this page asks (app.js), with a port for each answer ----
+     They use names of UltraRig's own page, which is not changed: if a version of it hasn't got one,
+     the answer is null, or "unknown" to whether something is unsaved. (Its `let`s are not in
+     `window`, but by their name they are in reach.) */
+
+  // A pedal that isn't in sight: its page is told that it is hidden, and neither asks nor draws.
+  let shown = true;
+  const real = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState").get;
+  const seen = () => shown ? real.call(document) : "hidden";
+  Object.defineProperty(document, "visibilityState", { get: seen, configurable: true });
+  Object.defineProperty(document, "hidden", { get: () => seen() === "hidden", configurable: true });
+  const show = on => {
+    if (shown === on) return;
+    shown = on;
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+  };
+
+  // The pedal is there again. By itself the page would let 4 s go by, which only a real one needs.
+  const again = async () => {
+    for (let n = 0; n < 5 && since; n++) {
+      if (ctlReleased) { ctlReleased = false; setLock(); }
+      if (!S.connected && !S.connecting) {
+        await Pedal.disconnect().catch(() => {});
+        await connect(port, { auto: true, noPongQuiet: true });
+      }
+      if (S.connected) return true;
+      await sleep(700);
+    }
+    return S.connected;
+  };
+
+  const asking = () => { try { return !!uiModalCur; } catch (e) { return false; } };
+  const asks = {
+    "unsaved?": () => edCount() > 0 || gdDirty,
+    // Captures or cabinets on their way to the pedal, or a backup: turned off now, it would keep half.
+    "busy?": () => !!capJobs || document.getElementById("busy").classList.contains("on"),
+    // The page's own question, if there is something to lose: it can save it. True: go on. (With one
+    // of its windows open, that one comes first: it is in sight, and it may be this same question.)
+    "leave?": async () => !asking() && await edLeaveAsk(true) && await gdAsk(),
+    // Lets go of a pedal that is about to be turned off on purpose, so it isn't taken for lost.
+    "release": async () => {
+      for (let n = 0; n < 40 && S.connecting; n++) await sleep(100);
+      if (S.connected) { ctlReleased = true; await connect(); setLock(); }
+      const its = since;               // (if in the end nothing happens to it, it goes on)
+      setTimeout(() => { if (since === its && ctlReleased) again().catch(() => {}); }, 15000);
+      return !S.connected;
+    },
+    "resume": again,                   // (it wasn't turned off after all)
+    "show": () => show(true),
+    "hide": () => show(false),
+  };
+  const hear = async e => {
+    if (e.source !== parent || !Object.hasOwn(asks, e.data)) return;
+    let answer = null;
+    try {
+      answer = await asks[e.data]();
+    } catch (x) {                      // not in this version, or not yet
+      if (whole && e.data === "unsaved?") answer = "unknown";
+    }
+    e.ports[0]?.postMessage(answer ?? null);
+  };
+  addEventListener("message", hear);
+
+  let page, whole = false;
+  try {
+    const reply = await fetch("index.html", { cache: "no-store" });
+    if (!reply.ok) throw 0;
+    page = await reply.text();
+  } catch (e) {
+    document.getElementById("say").textContent =
+      "JS UltraRig está cerrado. Ábrelo otra vez.";
+    return;
+  }
+  try {
+    const its = { vid: PEDAL.usbVendorId, pid: PEDAL.usbProductId };
+    localStorage.setItem("tankg.conn", JSON.stringify({ st: "on", t: Date.now(), port: its }));
+    // The first time only: from then on, as they are left in its settings.
+    if (!localStorage.getItem("js-ultrarig")) {
+      localStorage.setItem("js-ultrarig", "1");
+      localStorage.setItem("ultrarig.lang", "es");
+      localStorage.setItem("ultrarig.updateOff", "1");         // (JS UltraRig looks for them itself)
+      const [, version] = /PAGE_RELEASE = "alpha(\d+(?:\.\d+)?)/.exec(page) || [0, "15"];
+      localStorage.setItem("ultrarig.tourRel", version);       // no tour: it begins by plugging a pedal in
+    }
+  } catch (e) { /* no storage: it asks for its Connect button */ }
+  if (document.readyState !== "complete") await new Promise(done => addEventListener("load", done, { once: true }));
+  document.open();
+  addEventListener("message", hear);   // (`open` takes away every listener there was)
+  addEventListener("load", () => { whole = true; }, { once: true });
+  document.write(page);
+  document.close();
+  // The window's menus close with a click anywhere, and a click in here is not seen from there.
+  addEventListener("pointerdown", () => parent.postMessage({ pressed: true }, "*"), true);
+  // The window covers this page for as long as it can't be used: by itself it would talk of cables.
+  const usable = () => {
+    try { return S.connected && !document.body.classList.contains("locked"); } catch (e) { return true; }
+  };
+  let said = null;
+  setInterval(() => {
+    const is = usable();
+    if (is !== said) parent.postMessage({ usable: said = is }, "*");
+  }, 60);
+
+  for (let present = true; ; present = false) {
+    let now = 0;
+    for (let n = 1; ; n++) {           // (a connection that is cut says nothing of the pedal)
+      const reply = await fetch("pedal?than=" + since, { cache: "no-store" }).catch(() => null);
+      const text = reply?.ok ? await reply.text().catch(() => "") : "";
+      if (text) { now = +text; break; }
+      if (n > 3) break;
+      await sleep(700);
+    }
+    if (now !== since) {
+      const was = since;
+      since = now;
+      if (was) tell("disconnect");
+      if (now && !present) {                     // (what was there from the start is in getPorts)
+        tell("connect");
+        again().catch(() => {});                 // (another version of the page: its own 4 s)
+      }
+    }
+    answered();
+  }
+})();
+</script>

@@ -1,0 +1,31 @@
+#pragma code_page(65001)
+#include <winver.h>
+
+1 ICON "app.ico"
+1 24 "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION
+PRODUCTVERSION VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "0C0A04B0"
+        BEGIN
+            VALUE "CompanyName", "JS UltraRig (proyecto personal, sin fines comerciales)"
+            VALUE "FileDescription", "JS UltraRig"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", "js-ultrarig"
+            VALUE "LegalCopyright", "Licencia MIT. Incluye el emulador fm1-emu (MIT)."
+            VALUE "OriginalFilename", "JS UltraRig.exe"
+            VALUE "ProductName", "JS UltraRig"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0C0A, 1200
+    END
+END

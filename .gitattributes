@@ -1,3 +1,4 @@
-tank.patch text eol=lf
-lab/*.sh text eol=lf
-lab/guest.hex text eol=lf
+# Los mismos finales de línea en todas partes: de ellos dependen el parche y las huellas
+* text=auto eol=lf
+# Lo de Microsoft, como viene
+vendor/webview2/* -text

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>JS UltraRig</title>
+<link rel="icon" href="app.ico">
+<link rel="stylesheet" href="app.css">
+
+<header id="bar" hidden>
+  <nav id="pedals" aria-label="Pedaleras"></nav>
+  <button id="add" class="quiet" aria-label="Añadir pedalera" title="Añadir otra pedalera: 16 bloques más, otra captura y su propia memoria"><svg viewBox="0 0 11 11"><path d="M5.5 0.5 V10.5 M0.5 5.5 H10.5"/></svg><span>Añadir pedalera</span></button>
+  <div id="route" class="choice" role="radiogroup" aria-label="Cómo se conectan las pedaleras" hidden>
+    <button role="radio" data-mode="series" title="La salida de cada pedalera entra en la siguiente">Serie</button>
+    <button role="radio" data-mode="parallel" title="La guitarra entra en todas a la vez y sus salidas se suman">Paralelo</button>
+  </div>
+  <span class="gap"></span>
+  <button id="news" hidden></button>
+  <div class="fader" id="gain" data-name="Entrada" data-low="-20" data-high="20" data-home="0"></div>
+  <div class="fader" id="volume" data-name="Salida" data-low="-60" data-high="0" data-home="-12"></div>
+  <button id="health" title="Retardo de la guitarra a los altavoces"></button>
+  <button id="settings" class="quiet" aria-expanded="false" aria-controls="sheet">Ajustes</button>
+</header>
+
+<main id="stage">
+  <div id="cover" hidden>
+    <svg class="ring" viewBox="0 0 16 16"><path d="M8 1.6 A6.4 6.4 0 0 1 13.5 11.2 M12.5 12.5 A6.4 6.4 0 0 1 3.5 12.5 M2.5 11.2 A6.4 6.4 0 0 1 7 1.7"/></svg>
+    <h2 id="cover-title"></h2>
+    <p id="cover-text"></p>
+    <button id="again" class="main">Volver a encenderla</button>
+  </div>
+</main>
+
+<section id="install" aria-labelledby="install-title" hidden>
+  <div class="words">
+    <h1 id="install-title">Esta pedalera está vacía</h1>
+    <p id="install-text">Instálale UltraRig, una sola vez. Desde entonces la app se abre directamente en su editor, lista para tocar.</p>
+    <p id="install-error" role="alert" hidden></p>
+    <div id="install-ways">
+      <button id="from-web" class="main">Descargar e instalar UltraRig</button>
+      <button id="from-file">Instalar desde un archivo</button>
+      <p class="small">Se descarga del GitHub de su autor, que lo publica gratis para uso personal y no comercial.
+        <a href="https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md" target="_blank" rel="noreferrer">Ver su licencia</a>.
+        También puedes soltar aquí su paquete para Windows y la Tank-G v2, que acaba en «-v2-win.zip».</p>
+    </div>
+    <button id="install-stop" hidden>Cancelar</button>
+  </div>
+  <svg id="unit" viewBox="0 0 660 372" role="img" aria-label="Pedalera virtual">
+    <path class="lip" d="M22 40 H638 L648 352 Q648 364 636 364 H24 Q12 364 12 352 Z"/>
+    <path class="body" d="M38 8 H622 Q634 8 635 20 L645 338 Q645 350 633 350 H27 Q15 350 15 338 L25 20 Q26 8 38 8 Z"/>
+    <path class="edge" d="M40 9.5 H620"/>
+    <g id="unit-knobs"></g>
+    <rect class="glass" x="452" y="36" width="142" height="92" rx="7"/>
+    <g id="unit-digits"></g>
+    <g id="unit-feet"></g>
+  </svg>
+</section>
+
+<aside id="sheet" aria-label="Ajustes" hidden>
+  <header>
+    <h2>Ajustes</h2>
+    <button id="sheet-close" class="quiet">Cerrar</button>
+  </header>
+  <p id="first-words" hidden>Elige por dónde entra tu guitarra y por dónde la quieres oír. Queda guardado.</p>
+  <form id="sound">
+    <label>Tarjeta de sonido (ASIO)<select id="card"></select></label>
+    <p id="sound-error" role="alert" hidden></p>
+    <div class="pair">
+      <label>La guitarra entra por<select id="input"></select></label>
+      <label>Suena por<select id="output"></select></label>
+    </div>
+    <label>Búfer<select id="buffer"></select></label>
+    <p class="small">Más pequeño, menos retardo. Si oyes chasquidos, sube un paso.</p>
+    <div class="row">
+      <button type="button" id="card-panel">Panel de la tarjeta</button>
+      <button type="button" id="retry">Volver a intentar</button>
+    </div>
+    <label>Controlador MIDI<select id="midi"></select></label>
+  </form>
+  <dl id="figures"></dl>
+  <h3>UltraRig</h3>
+  <div id="versions"></div>
+  <label class="check"><input type="checkbox" id="check-news">Avisarme cuando salga una versión nueva</label>
+  <div class="row">
+    <button id="look-news">Buscar ahora</button>
+    <button id="update-file">Instalar desde un archivo</button>
+  </div>
+  <p id="about" class="small"></p>
+</aside>
+
+<div id="menu" role="menu" hidden></div>
+<div id="notes" role="status" aria-live="polite"></div>
+<dialog id="ask"><form method="dialog"><h2></h2><p></p><input type="text" maxlength="40" spellcheck="false" hidden><div class="row"></div></form></dialog>
+<div id="drop" hidden>Suelta el paquete para instalarlo</div>
+<input type="file" id="file" multiple hidden>
+<script src="app.js"></script>
+</html>

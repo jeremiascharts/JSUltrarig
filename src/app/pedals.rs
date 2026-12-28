@@ -1,0 +1,714 @@
+// The pedals that are on, and their banks. A pedal is switched on beside the one that plays in its
+// place and takes that place once it is ready, so changing its bank is a moment of silence and no
+// more. A bank's file is of one pedal alone from before it is read until after it was last written.
+use super::*;
+use crate::{
+    firmware::TOP,
+    keep::Memory,
+    migrate,
+    port::{Device, Say},
+    rack::Player,
+    rig::Rig,
+    settings::Left,
+};
+use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
+    process::Command,
+    sync::mpsc::Receiver,
+};
+
+/// How long somebody waits for a bank that another one has.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// And for what a pedal has just saved to be in its bank.
+const WRITTEN: Duration = Duration::from_secs(5);
+
+/// A pedal that is on, with its bank. It leaves it written when it goes, however it goes.
+pub struct On {
+    rig: Rig,
+    keeper: Arc<Keeper>,
+    hold: Option<Hold>,
+}
+
+impl Drop for On {
+    fn drop(&mut self) {
+        self.rig.keep(true);
+        if self.keeper.finish().is_ok() {
+            return;
+        }
+        // (no room in the disk, or something has the file. What went wrong is said by the keeper, and
+        // what was saved isn't given up: until it is written, nobody else has that bank)
+        if let Some(hold) = self.hold.take() {
+            let keeper = self.keeper.clone();
+            let _ = std::thread::Builder::new().name("guardado".into()).spawn(move || hold.write_later(&keeper));
+        }
+    }
+}
+impl Device for On {
+    fn hear(&mut self, say: Say) {
+        self.rig.hear(say)
+    }
+    fn said(&mut self, to: &mut Vec<u8>) {
+        self.rig.said(to)
+    }
+}
+impl Player for On {
+    fn block(&mut self, input: &[i32], out: &mut Vec<i32>) -> Result<(), String> {
+        self.rig.block(input, out)
+    }
+    fn owes(&self) -> bool {
+        self.rig.owes()
+    }
+}
+
+/// Somebody has a bank.
+pub struct Held {
+    number: usize,
+    version: String,
+    bank: String,
+    keeper: Option<Arc<Keeper>>,
+}
+impl Held {
+    fn is(&self, version: &str, bank: &str) -> bool {
+        self.version == version && self.bank == bank
+    }
+}
+
+/// Until this goes. (Never with the state locked: it needs it.)
+struct Hold(&'static App, usize);
+impl Hold {
+    /// What a pedal that has gone couldn't write, until it is written, or the app is closed. (It takes
+    /// all of this, not a part: the bank is free when it ends, and no sooner.)
+    fn write_later(self, keeper: &Keeper) {
+        let last = || self.0.over.load(Relaxed) || keeper.in_vain();
+        loop {
+            let began = Instant::now();
+            while began.elapsed() < keep::RETRY_LATER && !last() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let last = last();
+            match keeper.again() {
+                Ok(done) => return self.0.say(false, &done),
+                Err(_) if last => return,
+                Err(_) => {}
+            }
+        }
+    }
+}
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut s = self.0.lock();
+        s.held.retain(|h| h.number != self.1);
+        self.0.news.notify_all();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Is {
+    Starting,
+    On,
+    Failed,
+}
+
+/// What there is in a place, or on its way there: which start of the pedal it was, and with what.
+struct Plays {
+    turn: usize,
+    version: String,
+    bank: String,
+}
+
+pub struct Pedal {
+    id: usize,
+    /// Its place among those that play. They are always in that order.
+    pub place: usize,
+    bank: String,
+    is: Is,
+    /// Why it isn't on.
+    text: String,
+    level: i32,
+    pan: i32,
+    late: i32,
+    /// Its last start, and what puts an end to it.
+    turn: usize,
+    pub stop: Arc<AtomicBool>,
+    plays: Option<Plays>,
+}
+
+impl Pedal {
+    pub fn left(&self) -> Left {
+        Left { bank: self.bank.clone(), level: self.level, pan: self.pan, late: self.late }
+    }
+    /// `again`: how many times a version was installed over itself. Its page isn't the one it was.
+    pub fn seen(&self, (url, version): &(String, String), again: usize) -> Value {
+        let again = if again > 0 { format!("&n={again}") } else { String::new() };
+        json!({
+            "id": self.id,
+            "url": format!("{url}?v={version}{again}"),
+            "bank": self.bank,
+            "state": match self.is { Is::Starting => "starting", Is::On => "on", Is::Failed => "failed" },
+            "level": self.level,
+            "pan": self.pan,
+            "late": self.late,
+            "text": self.text,
+        })
+    }
+}
+
+/// What its output is multiplied by. `pan` is a balance: in the middle both sides are as they were.
+fn gains(level: i32, pan: i32) -> rack::Gains {
+    let all = if level <= *settings::LEVEL.start() { 0. } else { 10f32.powf(level as f32 / 20.) };
+    [pan, -pan].map(|away| all * (1. - away.max(0) as f32 / 100.))
+}
+
+/// `memory` for a version whose program ends at `start`. One of a newer version isn't understood
+/// by an older one, whose program ends before.
+pub fn fit(memory: Memory, start: usize) -> Result<Memory, String> {
+    if memory.start > start {
+        return Err("Ese banco es de una versión de UltraRig más nueva que la que está en uso.".into());
+    }
+    carry(memory, start)
+}
+
+/// The same when that version isn't an older one, wherever its program ends.
+pub fn carry(memory: Memory, start: usize) -> Result<Memory, String> {
+    if memory.start == start {
+        return Ok(memory);
+    }
+    if !migrate::knows(start) || !migrate::knows(memory.start) {
+        return Err("Esta versión de UltraRig guarda los presets en otro sitio, y JS UltraRig aún no \
+                    sabe pasarlos.".into());
+    }
+    Ok(Memory { start, bytes: migrate::migrate(&memory.bytes, memory.start, start) })
+}
+
+/// As a pedal is when UltraRig has just been installed in it.
+pub fn blank(start: usize) -> Memory {
+    Memory { start, bytes: vec![0xff; TOP - start] }
+}
+
+fn gone() -> String {
+    "Esa pedalera ya no está.".into()
+}
+
+impl State {
+    fn find(&self, id: usize) -> Result<usize, String> {
+        self.pedals.iter().position(|p| p.id == id).ok_or_else(gone)
+    }
+    /// The pedal that has a bank, or is going to, counting from 1.
+    fn owner(&self, bank: &str) -> Option<usize> {
+        self.pedals.iter().position(|p| p.bank == bank).map(|i| i + 1)
+    }
+    /// A place for one more: after the others if there is room, so what comes later in the chain is
+    /// later in the list too.
+    fn room(&self, most: usize) -> Option<usize> {
+        let taken = |i: &usize| self.pedals.iter().any(|p| p.place == *i);
+        let after = self.pedals.iter().map(|p| p.place + 1).max().unwrap_or(0);
+        (after..most).next().or_else(|| (0..most).rev().find(|i| !taken(i)))
+    }
+    fn memory(&self) -> Result<usize, String> {
+        Ok(self.firmware.as_ref().ok_or("Instala primero UltraRig.")?.memory)
+    }
+}
+
+impl App {
+    // ---- Their banks' files
+
+    fn hold(&'static self, version: &str, bank: &str, stop: &AtomicBool) -> Result<Hold, String> {
+        let began = Instant::now();
+        let mut s = self.lock();
+        while s.held.iter().any(|h| h.is(version, bank)) {
+            if stop.load(Relaxed) {
+                return Err("Detenido.".into());
+            }
+            if began.elapsed() > PATIENCE {
+                return Err(format!("El banco «{bank}» todavía se está guardando. Vuelve a elegirlo."));
+            }
+            s = self.wait(s);
+        }
+        let number = s.number();
+        s.held.push(Held { number, version: version.into(), bank: bank.into(), keeper: None });
+        Ok(Hold(self, number))
+    }
+
+    /// Until something changes, or a moment has passed.
+    pub(super) fn wait<'a>(&self, s: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        self.news.wait_timeout(s, Duration::from_millis(50)).unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// Nobody has any bank for which `which`, or else the time is over.
+    pub(super) fn free(&self, which: impl Fn(&Held) -> bool) -> Result<(), String> {
+        let began = Instant::now();
+        let mut s = self.lock();
+        while s.held.iter().any(&which) {
+            if began.elapsed() > PATIENCE {
+                return Err("Un banco tarda demasiado en guardarse. Vuelve a intentarlo.".into());
+            }
+            s = self.wait(s);
+        }
+        Ok(())
+    }
+
+    /// The first bank that no pedal has, or else a new one.
+    fn some_bank(&self, s: &mut State) -> Result<String, String> {
+        if let Some(b) = s.banks.iter().find(|b| s.owner(b).is_none()) {
+            return Ok(b.clone());
+        }
+        let version = s.settings.version.clone();
+        let free = |b: &String| !s.banks.iter().any(|had| had.eq_ignore_ascii_case(b));
+        let name = (2..).map(|n| format!("Banco {n}")).find(free).unwrap_or_default();
+        let name = self.store.create(&version, &name, &blank(s.memory()?))?;
+        s.banks = self.store.banks(&version);
+        Ok(name)
+    }
+
+    // ---- On and off
+
+    /// The pedals of the last time, or the first one, with the version that was in use.
+    pub(super) fn first_pedals(&'static self) {
+        let mut s = self.lock();
+        for left in s.settings.pedals.clone() {
+            self.one_more(&mut s, left);
+        }
+        if s.pedals.is_empty() {
+            self.one_more(&mut s, Left { bank: String::new(), level: 0, pan: 0, late: 0 });
+        }
+        let last = s.settings.version.clone();
+        let version = s.installed.iter().find(|v| **v == last).or(s.installed.first()).cloned();
+        drop(s);
+        if let Some(Err(e)) = version.map(|v| self.use_version(&v)) {
+            self.lock().error = e;
+        }
+    }
+
+    /// A pedal with nothing in it yet. None: there is no room.
+    fn one_more(&'static self, s: &mut State, left: Left) -> Option<usize> {
+        let place = s.room(self.most)?;
+        if s.editors[place].0.is_empty() {
+            let page = move |name: &str| {
+                let version = self.lock().editors[place].1.clone();
+                self.store.page(&version, name)
+            };
+            match editor::start(place, &self.key, self.ports[place], page) {
+                Ok(url) => s.editors[place].0 = url,
+                Err(e) => s.notes.push((true, e)),
+            }
+        }
+        let id = s.number();
+        s.pedals.push(Pedal {
+            id,
+            place,
+            bank: left.bank,
+            is: Is::Starting,
+            text: String::new(),
+            level: left.level,
+            pan: left.pan,
+            late: left.late,
+            turn: 0,
+            stop: Arc::default(),
+            plays: None,
+        });
+        s.pedals.sort_by_key(|p| p.place);
+        s.pedals.iter().position(|p| p.id == id)
+    }
+
+    /// Switches the pedal number `i` on with its bank, whatever it was doing.
+    fn boot(&'static self, s: &mut State, i: usize) {
+        let Some(firmware) = s.firmware.clone() else { return };
+        let (version, turn) = (s.settings.version.clone(), s.number());
+        let p = &mut s.pedals[i];
+        p.stop.store(true, Relaxed);
+        p.stop = Arc::default();
+        (p.turn, p.is) = (turn, Is::Starting);
+        p.text.clear();
+        let (bank, stop) = (p.bank.clone(), p.stop.clone());
+        if p.plays.is_none() {
+            s.editors[p.place].1 = version.clone();
+        }
+        let run = move || {
+            let start = || self.switch_on(&firmware, &version, &bank, stop);
+            let on = catch_unwind(AssertUnwindSafe(start));
+            let on = on.unwrap_or_else(|_| Err("UltraRig hizo algo que no se esperaba.".into()));
+            self.ready(Plays { turn, version, bank }, on);
+        };
+        let thread = std::thread::Builder::new().name("encendido".into()).stack_size(8 << 20);
+        if let Err(e) = thread.spawn(run) {
+            let p = &mut s.pedals[i];
+            (p.is, p.text) = (Is::Failed, format!("El sistema no deja encenderla: {e}"));
+        }
+        self.keep(s);
+    }
+
+    fn switch_on(
+        &'static self,
+        firmware: &Firmware,
+        version: &str,
+        bank: &str,
+        stop: Arc<AtomicBool>,
+    ) -> Result<On, String> {
+        let hold = self.hold(version, bank, &stop)?;
+        let path = self.store.bank(version, bank);
+        let (memory, note) = keep::open(&path)?;
+        self.fail(&note);
+        // (a bank has its file from the start: what is saved in an empty one would take its place)
+        if memory.is_none() && note.is_empty() {
+            return Err(format!("No se encuentra el archivo del banco «{bank}». ¿Lo has movido de su carpeta?"));
+        }
+        let memory = memory.map(|m| fit(m, firmware.memory)).transpose()?;
+        let mut rig = Rig::power_on(firmware, memory.as_ref().map(|m| &m.bytes[..]), stop)?;
+        let keeper = Arc::new(Keeper::new(&path, firmware.memory, |said| match said {
+            Ok(done) => self.say(false, done),
+            Err(e) => self.fail(e),
+        }));
+        rig.go_live(Some(keeper.clone()))?;
+        for h in &mut self.lock().held {
+            if h.number == hold.1 {
+                h.keeper = Some(keeper.clone());
+            }
+        }
+        Ok(On { rig, keeper, hold: Some(hold) })
+    }
+
+    /// It is on, or it won't be.
+    fn ready(&self, plays: Plays, on: Result<On, String>) {
+        let mut s = self.lock();
+        let Some(i) = s.pedals.iter().position(|p| p.turn == plays.turn) else {
+            drop(s);
+            return drop(on); // (nobody waits for it any more)
+        };
+        let place = s.pedals[i].place;
+        // (what nobody takes goes at the end, without the state locked: its bank needs it)
+        let mut back = None;
+        match on {
+            Ok(on) => {
+                s.editors[place].1 = plays.version.clone();
+                back = self.orders.send(Order::Put(place, plays.turn, Box::new(on))).err();
+                s.pedals[i].plays = Some(plays);
+                self.tune(&s);
+            }
+            Err(e) => {
+                // (the one that was there goes on, if it can)
+                let now = s.settings.version.clone();
+                let p = &mut s.pedals[i];
+                match p.plays.take_if(|was| was.version != now) {
+                    None if p.plays.is_some() => {
+                        let was = p.plays.as_ref().map(|was| (was.turn, was.bank.clone()));
+                        (p.turn, p.bank) = was.unwrap_or_default();
+                        p.is = Is::On;
+                        s.notes.push((true, e));
+                        self.ports[place].again(); // (its editor had let go of it)
+                    }
+                    old => {
+                        (p.is, p.text) = (Is::Failed, e);
+                        if old.is_some() {
+                            let _ = self.orders.send(Order::Take(place));
+                        }
+                    }
+                }
+            }
+        }
+        self.keep(&mut s);
+        drop(s);
+        drop(back);
+    }
+
+    /// What the rack has to say, until it goes.
+    pub(super) fn janitor(&'static self, news: Receiver<News<On>>) {
+        for what in news {
+            match what {
+                News::Plays(_, turn) => {
+                    let mut s = self.lock();
+                    if let Some(p) = s.pedals.iter_mut().find(|p| p.turn == turn) {
+                        p.is = Is::On;
+                    }
+                    self.tell(&mut s);
+                }
+                News::Out(_, on) => drop(on),
+                News::Failed(_, turn, on, why) => {
+                    // (some orders end in a restart, and a real pedal comes back by itself too)
+                    let again = on.rig.restarted();
+                    drop(on);
+                    self.log(&why);
+                    let mut s = self.lock();
+                    let Some(i) = s.pedals.iter().position(|p| p.plays.as_ref().is_some_and(|w| w.turn == turn))
+                    else {
+                        continue;
+                    };
+                    s.pedals[i].plays = None;
+                    if s.pedals[i].turn != turn {
+                        continue; // (another one is coming)
+                    }
+                    if again && !self.over.load(Relaxed) {
+                        self.boot(&mut s, i);
+                    } else {
+                        (s.pedals[i].is, s.pedals[i].text) = (Is::Failed, why);
+                        self.tell(&mut s);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What is in its place goes, and what was on its way doesn't come.
+    fn clear(&self, s: &mut State, i: usize) {
+        let turn = s.number();
+        let p = &mut s.pedals[i];
+        p.stop.store(true, Relaxed);
+        (p.turn, p.is) = (turn, Is::Starting);
+        p.text.clear();
+        if p.plays.take().is_some() {
+            let _ = self.orders.send(Order::Take(p.place));
+        }
+        self.tell(s);
+    }
+
+    /// How each one sounds in the whole.
+    pub(super) fn tune(&self, s: &State) {
+        for p in &s.pedals {
+            // (alone, there is nothing to place it against. Its level it keeps: that another one goes
+            // is no reason for it to be louder)
+            let [pan, late] = if s.pedals.len() > 1 && s.settings.side { [p.pan, p.late] } else { [0; 2] };
+            let _ = self.orders.send(Order::Gains(p.place, gains(p.level, pan)));
+            let _ = self.orders.send(Order::Late(p.place, late as usize));
+        }
+    }
+
+    /// Every pedal off, and what they had, written. For the versions to be changed.
+    pub(super) fn all_off(&self) -> Result<(), String> {
+        let mut s = self.lock();
+        for i in 0..s.pedals.len() {
+            self.clear(&mut s, i);
+        }
+        drop(s);
+        self.free(|_| true)
+    }
+
+    /// Every pedal with that version: with the bank it had, if there it is there too.
+    pub(super) fn use_version(&'static self, version: &str) -> Result<(), String> {
+        let firmware = self.store.firmware(version)?;
+        let mut s = self.lock();
+        s.firmware = Some(Arc::new(firmware));
+        s.settings.version = version.into();
+        s.installed = self.store.versions();
+        s.banks = self.store.banks(version);
+        let wanted: Vec<String> = s.pedals.iter_mut().map(|p| std::mem::take(&mut p.bank)).collect();
+        for (i, bank) in wanted.into_iter().enumerate() {
+            if s.banks.contains(&bank) && s.owner(&bank).is_none() {
+                s.pedals[i].bank = bank;
+            }
+        }
+        for i in 0..s.pedals.len() {
+            if s.pedals[i].bank.is_empty() {
+                match self.some_bank(&mut s) {
+                    Ok(bank) => s.pedals[i].bank = bank,
+                    Err(e) => {
+                        (s.pedals[i].is, s.pedals[i].text) = (Is::Failed, e);
+                        continue;
+                    }
+                }
+            }
+            self.boot(&mut s, i);
+        }
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    // ---- What the page asks for
+
+    pub fn add_pedal(&'static self) -> Result<usize, String> {
+        let mut s = self.lock();
+        s.memory()?;
+        if s.pedals.len() >= self.most {
+            return Err(format!("Este equipo puede con {} a la vez.", self.most));
+        }
+        let bank = self.some_bank(&mut s)?;
+        let i = self.one_more(&mut s, Left { bank, level: 0, pan: 0, late: 0 }).ok_or_else(gone)?;
+        self.boot(&mut s, i);
+        self.tune(&s);
+        Ok(s.pedals[i].id)
+    }
+
+    pub fn remove_pedal(&self, id: usize) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        if s.pedals.len() < 2 {
+            return Err("Tiene que quedar una pedalera.".into());
+        }
+        self.clear(&mut s, i);
+        s.pedals.remove(i);
+        if let [p] = &mut s.pedals[..] {
+            // (silent because the other one was heard: now nothing would be)
+            p.level = if p.level <= *settings::LEVEL.start() { 0 } else { p.level };
+        }
+        self.tune(&s);
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    pub fn set_pedal(&self, id: usize, level: Option<i32>, pan: Option<i32>, late: Option<i32>) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        let p = &mut s.pedals[i];
+        (p.level, p.pan, p.late) = (level.unwrap_or(p.level), pan.unwrap_or(p.pan), late.unwrap_or(p.late));
+        self.tune(&s);
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    pub fn open_bank(&'static self, id: usize, bank: &str) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        if !s.banks.iter().any(|b| b == bank) {
+            return Err("Ese banco ya no está.".into());
+        }
+        if let Some(n) = s.owner(bank).filter(|n| *n != i + 1) {
+            return Err(format!("El banco «{bank}» está en la pedalera {n}."));
+        }
+        let now = s.settings.version.clone();
+        let p = &mut s.pedals[i];
+        if p.bank == bank && p.is != Is::Failed {
+            if p.is == Is::On {
+                self.ports[p.place].again(); // (its editor had let go of it)
+            }
+            return Ok(());
+        }
+        p.bank = bank.into();
+        if let Some(was) = p.plays.as_ref().filter(|was| was.version == now && was.bank == bank) {
+            // (it still plays: it is enough that the other one doesn't come)
+            p.stop.store(true, Relaxed);
+            (p.turn, p.is) = (was.turn, Is::On);
+            self.ports[p.place].again(); // (the same)
+            self.keep(&mut s);
+        } else {
+            self.boot(&mut s, i);
+        }
+        Ok(())
+    }
+
+    /// A new bank for a pedal, with what is in `memory` or with nothing. `near`: another name like
+    /// that one will do.
+    pub fn new_bank(
+        &'static self,
+        id: usize,
+        name: &str,
+        memory: Option<Memory>,
+        near: bool,
+    ) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        let start = s.memory()?;
+        let memory = memory.map_or(Ok(blank(start)), |m| fit(m, start))?;
+        let version = s.settings.version.clone();
+        let make = if near { Store::add } else { Store::create };
+        s.pedals[i].bank = make(&self.store, &version, name, &memory)?;
+        s.banks = self.store.banks(&version);
+        self.boot(&mut s, i);
+        Ok(())
+    }
+
+    /// The bank of a pedal again, with another name, for it to go on with the new one.
+    pub fn copy_bank(&'static self, id: usize, name: &str) -> Result<(), String> {
+        let began = Instant::now();
+        let mut s = self.lock();
+        let path = loop {
+            let p = &s.pedals[s.find(id)?];
+            let held = s.held.iter().find(|h| h.is(&s.settings.version, &p.bank));
+            let written = held.is_none_or(|h| {
+                h.keeper.as_ref().is_some_and(|k| k.settled()) && !self.places.owes(p.place)
+            });
+            if written {
+                break self.store.bank(&s.settings.version, &p.bank);
+            }
+            if began.elapsed() > WRITTEN {
+                return Err("La pedalera todavía está guardando. Vuelve a intentarlo.".into());
+            }
+            s = self.wait(s);
+        };
+        drop(s);
+        let file = keep::insist(|| std::fs::read(&path)).map_err(|e| format!("No se pudo leer el banco: {e}"))?;
+        let memory = keep::decode(&file).ok_or("El banco está dañado.")?;
+        self.new_bank(id, name, Some(memory), false)
+    }
+
+    pub fn rename_bank(&self, id: usize, to: &str) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        if s.pedals[i].is == Is::Starting {
+            return Err("Espera a que la pedalera termine de encenderse.".into());
+        }
+        let (version, bank) = (s.settings.version.clone(), s.pedals[i].bank.clone());
+        let mut new = String::new();
+        let mut rename = || {
+            new = self.store.rename(&version, &bank, to)?;
+            Ok(self.store.bank(&version, &new))
+        };
+        match s.held.iter_mut().find(|h| h.is(&version, &bank)) {
+            Some(Held { keeper: Some(k), bank, .. }) => {
+                k.move_to(|_| rename())?;
+                bank.clone_from(&new);
+            }
+            _ => drop(rename()?),
+        }
+        if let Some(was) = &mut s.pedals[i].plays {
+            was.bank.clone_from(&new);
+        }
+        s.pedals[i].bank = new;
+        s.banks = self.store.banks(&version);
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    /// Takes the bank of a pedal away, and gives it another one.
+    pub fn trash_bank(&'static self, id: usize) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        let (version, bank) = (s.settings.version.clone(), s.pedals[i].bank.clone());
+        // (with no room in the disk for what it has saved, that isn't waited for)
+        if let Some(k) = s.held.iter().find(|h| h.is(&version, &bank)).and_then(|h| h.keeper.as_ref()) {
+            k.forget();
+        }
+        self.clear(&mut s, i);
+        drop(s);
+        let done = self.free(|h| h.is(&version, &bank)).and_then(|()| self.store.trash(&version, &bank));
+        let mut s = self.lock();
+        s.banks = self.store.banks(&version);
+        let i = s.find(id)?;
+        if done.is_ok() {
+            s.pedals[i].bank.clear();
+            s.pedals[i].bank = self.some_bank(&mut s)?;
+        }
+        self.boot(&mut s, i);
+        done
+    }
+
+    /// Shows the banks' files.
+    pub fn show_banks(&self) -> Result<(), String> {
+        let folder = self.store.banks_folder(&self.lock().settings.version);
+        let with = if cfg!(windows) { "explorer" } else { "open" };
+        Command::new(with).arg(&folder).spawn().map_err(|e| format!("No se pudo abrir {}: {e}", folder.display()))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_in_the_whole() {
+        assert_eq!(gains(0, 0), [1., 1.]);
+        assert_eq!(gains(-40, 0), [0., 0.]);
+        assert_eq!(gains(0, -100), [1., 0.]);
+        assert_eq!(gains(0, 100), [0., 1.]);
+        assert_eq!(gains(0, 50), [0.5, 1.]);
+        assert!((gains(6, 0)[0] - 1.995).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_bank_of_before_fits_and_one_of_later_does_not() {
+        let old = blank(0xa4000);
+        assert_eq!(fit(old.clone(), 0xa4000), Ok(old.clone()));
+        assert_eq!(fit(old.clone(), 0xb0000), Ok(blank(0xb0000)));
+        assert!(fit(blank(0xb0000), 0xa4000).unwrap_err().contains("más nueva"));
+        assert_eq!(carry(blank(0xb0000), 0xa4000), Ok(old.clone()));
+        assert!(fit(old, 0xbf000).unwrap_err().contains("otro sitio"));
+    }
+}

@@ -1,16 +1,27 @@
 /target/
-*.bin
-*.xip
-*.exe
-*.dll
-*.log
-*.flash
-*.zip
-*.tgz
-/config/
-/logs/
+.DS_Store
+
+# Lo que baja prepare.py
 /vendor/fm1-*/
 /tests/hwdsp/
 
+# La app terminada, y lo que hace cada uno con ella
+/PARA-EL-ACER/
+/datos/
+*.exe
+*.dll
+!/vendor/webview2/WebView2Loader.dll
+*.zip
+*.log
+
+# De sus autores, o de cada pedalera: no se suben
+*.bin
+*.xip
 *.fwsc
-a141pub*_app.json
+*.apk
+*.tar.gz
+*.tgz
+*.flash*
+*.banco*
+*.nam
+*_app.json

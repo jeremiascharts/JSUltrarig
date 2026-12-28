@@ -1,0 +1,163 @@
+// What is played through: the sound card that was chosen, or none. Its thread is always at work, so
+// a change of card, or one that is unplugged, never stops the pedals.
+use crate::live::{self, LINK};
+
+/// Channels from 0; `buffer` in frames, 0 for what the driver says.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Choice {
+    pub card: String,
+    pub input: usize,
+    /// The first of the two.
+    pub output: usize,
+    pub buffer: usize,
+}
+
+/// What an open card is like.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Has {
+    pub inputs: Vec<String>,
+    /// Its outputs, two by two.
+    pub outputs: Vec<String>,
+    /// The frames it really plays with.
+    pub buffer: usize,
+}
+
+impl Has {
+    pub fn new(inputs: Vec<String>, outputs: Vec<String>) -> Self {
+        let input = |(i, name): (usize, &String)| match &name[..] {
+            "" => format!("Entrada {}", i + 1),
+            name => format!("{}: {name}", i + 1),
+        };
+        let pair = |(i, two): (usize, &[String])| match two {
+            [l, r] if !l.is_empty() && !r.is_empty() => format!("{} y {}: {l}, {r}", 2 * i + 1, 2 * i + 2),
+            _ => format!("Salidas {} y {}", 2 * i + 1, 2 * i + 2),
+        };
+        Self {
+            inputs: inputs.iter().enumerate().map(input).collect(),
+            outputs: outputs.chunks_exact(2).enumerate().map(pair).collect(),
+            buffer: 0,
+        }
+    }
+    /// What there may be in a card that can't be asked: enough for `choice` to be there.
+    pub fn guess(choice: &Choice) -> Self {
+        let n = (choice.output / 2 + 1).max(1) * 2;
+        Self::new(vec![String::new(); (choice.input + 1).max(2)], vec![String::new(); n])
+    }
+}
+
+/// How the sound is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Now {
+    /// No card was chosen.
+    Off,
+    Starting,
+    On(Has),
+    Error(String),
+}
+
+/// Whoever says what to play through, and wants to know how it goes.
+pub trait Owner: Sync {
+    /// What to play through, the reserve to begin with, and which time it is that this changes.
+    fn wanted(&self) -> (Choice, usize, usize);
+    /// `wanted` would say another number, or this is the end.
+    fn changed(&self, since: usize) -> bool;
+    fn over(&self) -> bool;
+    fn tell(&self, now: Now);
+    /// A card is about to be opened. An error: it isn't to be, and why.
+    fn may_open(&self, choice: &Choice) -> Result<(), String>;
+    /// A session with a card has ended, and `LINK` still has its figures.
+    fn played(&self, choice: &Choice);
+}
+
+/// Until its owner says that it is over.
+pub fn run(owner: &dyn Owner) {
+    while !owner.over() {
+        let (choice, reserve, since) = owner.wanted();
+        let stop = || owner.changed(since);
+        if choice.card.is_empty() {
+            owner.tell(Now::Off);
+            live::no_card(&LINK, guitar(), stop);
+            continue;
+        }
+        let played = owner.may_open(&choice).and_then(|()| {
+            owner.tell(Now::Starting);
+            let played = asio::play(&choice, reserve, &stop, &|has| owner.tell(Now::On(has.clone())));
+            owner.played(&choice);
+            played
+        });
+        if let Err(e) = played {
+            owner.tell(Now::Error(e));
+            live::no_card(&LINK, guitar(), stop);
+        }
+    }
+}
+
+#[cfg(any(windows, simulated))]
+#[path = "asio.rs"]
+pub mod asio;
+
+#[cfg(any(windows, simulated))]
+fn guitar() -> &'static [i32] {
+    &[]
+}
+
+/// Where there is no ASIO, a card that plays a file to nobody, at its pace: for the program to be
+/// looked at.
+#[cfg(not(any(windows, simulated)))]
+pub mod asio {
+    use super::{Choice, Has};
+    use crate::live::{self, LINK};
+
+    const NAME: &str = "Guitarra de prueba";
+    pub fn list() -> Vec<String> {
+        vec![NAME.into()]
+    }
+    pub fn panel() {
+        LINK.note("Esta tarjeta no tiene un panel propio.");
+    }
+    pub fn play(
+        choice: &Choice,
+        _: usize,
+        stop: &(dyn Fn() -> bool + Sync),
+        tell: &(dyn Fn(&Has) + Sync),
+    ) -> Result<(), String> {
+        if choice.card != NAME {
+            return Err(format!("«{}» ya no está en este equipo. Elige otra tarjeta.", choice.card));
+        }
+        let mut has = Has::new(vec!["Guitarra".into(), String::new()], vec!["Nada".into(); 2]);
+        has.buffer = 240;
+        tell(&has);
+        live::no_card(&LINK, super::guitar(), stop);
+        Ok(())
+    }
+    pub fn report() -> String {
+        String::new()
+    }
+}
+
+/// The file that stands for a guitar: `GUITARRA`, a WAV.
+#[cfg(not(any(windows, simulated)))]
+fn guitar() -> &'static [i32] {
+    static IT: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
+    IT.get_or_init(|| {
+        let file = std::env::var_os("GUITARRA").and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+        crate::wav::decode(&file).unwrap_or_default().chunks_exact(2).map(|f| f[0]).collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channels_have_a_name_always() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let has = Has::new(names(&["Mic/Line 1", ""]), names(&["Monitor L", "Monitor R", "", "x", "sola"]));
+        assert_eq!(has.inputs, ["1: Mic/Line 1", "Entrada 2"]);
+        assert_eq!(has.outputs, ["1 y 2: Monitor L, Monitor R", "Salidas 3 y 4"]);
+        let has = Has::guess(&Choice { input: 3, output: 2, ..Default::default() });
+        assert_eq!((has.inputs.len(), has.outputs.len()), (4, 2));
+        let has = Has::guess(&Choice::default());
+        assert_eq!((has.inputs.len(), has.outputs.len()), (2, 1));
+    }
+}

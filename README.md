@@ -1,96 +1,168 @@
-# JS UltraRig Virtual · 0.3.0
+# JS UltraRig
 
-**Diagnóstico portátil para Windows 11 x64. El firmware UltraRig Alpha 14.1 aún no arranca.** Las salidas sólo se abren al confirmar el monitor seco. Es un proyecto independiente y privado para evaluar si se puede ejecutar el firmware auténtico de una Tank-G V2 sin pedalera en un Acer Intel con unos 8 GB de RAM y una M-Audio AIR 192.
+**UltraRig en el ordenador, sin pedalera.** Una app portable para Windows que hace de Tank-G V2 virtual. La primera vez se le instala el UltraRig oficial, como a una pedalera. Desde entonces se abre directamente en su editor, con la guitarra entrando y saliendo por una tarjeta de sonido ASIO.
 
-## Estado del código de laboratorio
+Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de UltraRig**: cada uno lo descarga de su autor desde la app, o lo instala desde los paquetes oficiales.
 
-El [ensayo WL82 del 26 de diciembre](lab/README.md) añade un perfil experimental Tank-G V2, pruebas de interrupciones y una comparación de entrada y salida con el firmware de fábrica V099. Alpha 14.1 sigue detenido antes de inicializar el audio. Los cambios están en el código fuente. El ZIP 0.3.0 anterior permanece sin cambios.
+## Estado
 
-## Novedades de 0.3.0
+| | Estado |
+|---|---|
+| UltraRig alpha 15 y 14.1, sin modificar | Funcionan: bloques, capturas NAM A2, cajas (IR), presets, escenas y MIDI |
+| Editor oficial | Funciona, con la página de su autor sin cambios |
+| Actualizar UltraRig | La app avisa de cada versión, la descarga, la prueba y pasa los bancos. Se puede volver a la anterior |
+| Varias pedaleras a la vez, y bancos sin límite | Funcionan |
+| Sonido en directo por ASIO | La 1.0.0 va bien en un Acer con procesador Intel y Windows 11, según quien lo usa |
+| La ventana de la 1.0.0 | Probada en un Windows simulado, y en uso en ese Acer |
+| Botones, perillas, pantalla, luces, Bluetooth y batería de la pedalera | No existen aquí. Se usa el editor |
 
-El informe compara PC, instrucciones y 16 registros generales por núcleo, mitades DMA, cantidad de valores PCM y reinicios al final de cada tanda de hasta 50.000 instrucciones solicitadas. Indica la primera tanda con diferencias, incluso si los contadores vuelven a coincidir después. No garantiza equivalencia entre controles ni compara toda la memoria. Los resultados de firmware de la tabla son históricos de 0.2.0.
+**Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo.
 
-**Núcleo y DMA** añade una comprobación numérica de 25 combinaciones de formatos sin dispositivo. **Monitor seco** abre una entrada y un par estéreo a 48 kHz durante unos 30 segundos. Admite PCM little-endian de 16, 24, 32 y 24 en 32 bits y float32, con formato común en ambas salidas. Calcula el tiempo máximo del procesamiento local y cuántas veces superó el período. El informe no mide latencia acústica.
+## Usarla
 
-Antes de confirmar, baja el volumen, usa auriculares, desactiva monitoreo directo y evita entradas de retorno. Elige entrada de instrumento y par de salida. La ganancia crece desde silencio hasta 1/8 en 20 ms. **Parar** o CC 120 en el puerto MIDI elegido detiene el monitor. Ante cambio de configuración, repite la prueba después de estabilizar el controlador. La ruta seca nunca se activa al abrir firmware. No hay guardado de audio ni reinicio automático de la escucha.
+Hace falta Windows 10 u 11 de 64 bits y una tarjeta de sonido con su controlador ASIO. Este repositorio sólo lleva el código: la carpeta de la app se crea como dice [Compilar y probar](#compilar-y-probar). No se instala: se copia esa carpeta y se abre `JS UltraRig.exe`. [LEEME.txt](LEEME.txt) explica los primeros pasos y qué hacer si algo no va bien. El programa no lleva firma digital: si Windows 11 tiene activado el Control inteligente de aplicaciones, no lo deja abrir.
 
-## Referencias de 0.2.0
+En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedalera, con sus bancos, cómo se conectan, la entrada, la salida y el retardo total. Todo lo demás es el editor de UltraRig.
 
-El nuevo cargador permite comparar el estado de arranque del FM-1, el firmware de fábrica de la Tank-G V2 y la partición de UltraRig. Cada ensayo usa una máquina nueva, primero con intérprete y después con JIT solicitado. [El registro completo](RESULTADOS.txt) contiene los contadores, la dirección final y las huellas de los archivos. Podrás consultar los resultados sin ejecutar el programa ni disponer de ninguno de los firmwares.
+La app guarda lo suyo en la carpeta `datos`, a su lado. Sólo usa internet para buscar y descargar UltraRig, desde el GitHub de su autor, y comprueba el SHA-256 que GitHub publica de cada archivo.
 
-| Imagen | Desde el inicio de la ventana XIP | Sólo con la entrada de fábrica | Entrada y estado de arranque de referencia |
-| --- | --- | --- | --- |
-| FM-1 V015 | 0 instrucciones | 260 reinicios, sin DMA | Dos núcleos, 16 mitades de búfer y 2.048 valores PCM |
-| Tank-G V2 V099 | 0 instrucciones | 254 reinicios, sin DMA | 99.997.015 instrucciones de CPU0, 1.212.479 de CPU1, 0 reinicios, sin DMA observado |
-| UltraRig Alpha 14.1 V2 | 0 instrucciones | 3 instrucciones, error de decodificación | 3 instrucciones, mismo error en 0x02000126, sin CPU1 ni DMA |
+## Más allá de la memoria de la pedalera
 
-Los dos paquetes de fábrica declaran la misma entrada en esta versión del lector. Se usó la de V099 como hipótesis para UltraRig. La partición publicada para UltraRig ocupa 655.360 bytes en el intervalo de flash [0x4000, 0xA4000). El programa verifica su identidad y la copia sin cambios a la memoria virtual. No genera un firmware combinado en disco. La prueba compara el primer byte de la ventana de ejecución, la entrada de referencia y la preparación del emulador a partir del paquete de fábrica. Las imágenes de fábrica pasan por el lector oficial del proyecto fm1-emu. La partición suelta de UltraRig carece de esa envoltura.
+Los topes de memoria son constantes del firmware de UltraRig, y su licencia no permite modificarlo. La app no los toca: enciende más pedaleras y guarda más memorias.
 
-El perfil de prueba usa 240 MHz para FM-1 y 396 MHz para Tank-G, tomando como referencia el manifiesto de UltraRig. No es una medición de la frecuencia del firmware V099. Se mantienen los periféricos virtuales del FM-1. El modelo no reproduce una Tank-G completa ni ejecuta su ROM de arranque. Cada corrida solicita como máximo 2.000 tandas de 50.000 instrucciones del núcleo principal. Puede terminar antes por un error, por cancelación o al detectar el segundo núcleo activo y al menos 16 mitades de DMA con datos PCM. La actividad de DMA no garantiza una señal audible. Tampoco se descarta que la Tank-G use otro periférico de audio.
+| | Una Tank-G V2 | Aquí |
+|---|---|---|
+| Presets guardados | 32 | 32 por banco, y los bancos que se quieran |
+| Capturas guardadas | 15 | 15 por banco |
+| Cajas guardadas | 8 | 8 por banco |
+| Bloques a la vez | 16 | 16 por pedalera |
+| Capturas a la vez | 1 | 1 por pedalera |
 
-**Conclusión experimental.** Recuperar el estado de fábrica cambió la ejecución de los dos controles. Aplicarlo a UltraRig no superó el fallo. Tres instrucciones contabilizadas podrían corresponder a datos interpretados como código. El JIT no alcanzó a compilar ninguna de ellas. El resultado no determina la causa del fallo y no permite calcular el rendimiento del Acer.
+Caben hasta 8 pedaleras, y siempre una menos que hilos tenga el procesador. Cada una necesita entre 120 y 170 MB de memoria y uno de los núcleos. En serie, la salida de una entra en la siguiente. En paralelo, la guitarra entra en todas y sus salidas se suman, cada una con su nivel, su posición y su retraso.
 
-### Archivos verificados por tamaño y SHA-256
+## Retardo
 
-- [FM-1 V015 del SDK de M-VAVE](https://github.com/m-vave/fm1_open/blob/b108106635303cba1303393f4bb7e387c41e5ded/sdk/firmware/FM-1_015.fwsc), control de referencia.
-- [Tank-G V2 V099 de M-VAVE](https://www.m-vave.com/download), paquete TANK-Gv2.fwsc. La versión ofrecida en el sitio puede cambiar.
-- [UltraRig Alpha 14.1](https://github.com/manuaguirre9/ultrarig/releases/tag/alpha14.1), archivo a141pub_g_app.bin de Tank-G V2. SHA-256 del paquete Linux x64 utilizado para el ensayo `0443fa2cb591df2ed7c834d14eff08586ba71d0ea8ede7587a95a0b0e5ef28e0`.
+A 48 kHz, con el búfer de 128 muestras con el que empieza la app:
 
-## Qué falta para tocar
+| Parte | Muestras | ms |
+|---|---|---|
+| UltraRig alpha 15 sin captura | 192 | 4,0 |
+| UltraRig alpha 15 con captura | 256 | 5,3 |
+| Colas: búfer de 128 y reserva de 128 | 256 | 5,3 |
+| Cada pedalera más en serie | 256 o 320 | 5,3 o 6,7 |
+| Tarjeta de sonido | lo que declare su controlador | |
 
-El Intel x64 necesita traducir la arquitectura pi32v2 y reproducir los periféricos del equipo. El emulador de FM-1 aporta CPU, memoria y periféricos de otro producto con el mismo chip. El SDK de un chip puede servir para compilar código fuente destinado a ese chip. El binario de actualización por sí solo no aporta ese código ni convierte el DSP en una aplicación de Windows.
+La alpha 14.1 tarda más: 320 muestras sin captura y 448 con ella. La alpha 15, a los 17 s de sonar y en cuanto hay un silencio, acorta el suyo 64 muestras (1,3 ms). Esa parte es del firmware sin modificar y no depende del ordenador.
 
-Para comprobar el arranque auténtico necesitamos una vía documentada y autorizada por el autor, por ejemplo una compilación para simulación con punto de entrada, estado inicial, mapa de memoria y requisitos de la placa. Quedan por validar la entrada y salida de audio de la Tank-G, interrupciones, temporizadores, persistencia, controles y comunicación con el editor. La interfaz original depende de la comunicación con el equipo. Aún no hay integración con ella, efectos NAM, IR, presets, escenas ni control remoto.
+Al cambiar de preset, el firmware calla unos 55 ms. La primera vez que suena un preset con bloques nuevos el motor los compila, y el silencio es mayor: de 200 a 240 ms en x86-64 emulado en el Mac.
 
-El objetivo de rendimiento es sostener la cadena real sin cortes a 48 kHz y medir latencia física y carga en el Acer con la AIR 192. Un búfer de 128 muestras da 2,67 ms por entrega. Incluso con margen de CPU, los límites internos de una versión de firmware pueden seguir vigentes. Cualquier ampliación depende del diseño y de la autorización del autor.
+El retardo de las colas no cambia mientras se toca. Un bloque que llega tarde suena como un silencio breve con bordes suaves y se descarta. La reserva crece entonces lo que faltó, y la app lo recuerda para la próxima vez. Con 50 ms de silencio se empieza otra vez desde ahí, sin esperar a que el motor recupere lo atrasado: en un ordenador justo tardaría segundos. Si llega tarde mientras las pedaleras están calladas, como al cargar un preset, no se oye y no cuenta.
 
-## Uso opcional en el Acer al realizar las pruebas físicas
+## En qué se diferencia de una Tank-G
 
-1. Extrae el ZIP completo. Abre JS-UltraRig-Virtual.exe desde la carpeta. Es una compilación sin firma digital. No requiere instalar Rust, Python ni una pedalera. El programa no ejecuta el instalador de UltraRig ni escribe en una pedalera.
-2. El registro muestra el procesador y la memoria que detecta Windows. **Núcleo y DMA** comprueba una lectura de RAM y un salto en un bucle sintético, luego dos mitades de 64 cuadros del DMA de FM-1 con datos de prueba en memoria. Este ensayo no usa la interfaz ni mide efectos.
-3. **Abrir .fwsc o .bin** admite los dos paquetes de fábrica y la partición de UltraRig. Con el .bin solo se prueba el primer byte. **Comparar V099** pide primero el .bin de UltraRig y después TANK-Gv2.fwsc. Así se ejecutan las tres pruebas con la partición. Puedes detenerlas con **Parar**. Las demás funciones están disponibles sin firmware.
-4. Para **Medir**, usa el controlador ASIO de 64 bits del modelo exacto de AIR 192. El sufijo del modelo queda por confirmar. Conecta el instrumento a su entrada y elige el canal correspondiente. Configura 48 kHz desde el panel del fabricante. Empieza con el búfer preferido del controlador. Prueba 128 y 64 si los admite. Si la interfaz está ocupada, cierra las otras aplicaciones de audio. Si instalas un controlador nuevo, vuelve a abrir el programa.
-5. Toca durante cinco segundos. Puedes pulsar **Parar**. La aplicación lee una entrada, calcula el pico y descarta las muestras. No graba audio. Si se escucha señal directa, revisa la monitorización de la interfaz. Un pico próximo a 0 dBFS indica poco margen. Cero entregas indica que el controlador no entregó datos. El informe muestra las latencias declaradas si están disponibles y cuenta intervalos mayores al doble del período. Esos intervalos sugieren irregularidad, sin demostrar pérdida de audio. La latencia real de ida y vuelta requiere una medición física independiente.
-6. El monitor MIDI permite ver el último mensaje de canal, incluidos CC y cambios de programa. Selecciona **Desconectado** para liberar el puerto. **Guardar informe** guarda el registro en un TXT local UTF-8. El programa no envía información por red.
+- **Le sobra procesador.** El emulador no imita las esperas de la memoria del chip, así que el medidor del editor marca menos que en la pedalera. Un preset hecho aquí puede ser demasiado pesado para una de verdad.
+- **La salida es la de auriculares**, en estéreo si el preset lo es. Las salidas de línea de la pedalera son mono.
+- **Los controles físicos están quietos**, con el volumen general al máximo. El volumen es el de la barra.
 
-## Informe automático sin hardware
+## Velocidad
 
-Desde una carpeta con permiso de escritura, ejecuta en PowerShell `Start-Process .\JS-UltraRig-Virtual.exe -ArgumentList "--validate informe-01" -Wait -PassThru`. Usa una carpeta de destino nueva. Se generan report.json y report.txt con versión, huella del ejecutable, estado de las pruebas y detalle. Opcionalmente añade dentro de las comillas las rutas de la imagen y del paquete de referencia, en ese orden y sin espacios. El código 0 indica que se ejecutaron los diagnósticos, 1 indica error de prueba y 2 indica argumentos o escritura fallidos. Un bloqueo observado del firmware es un diagnóstico ejecutado. El campo ultrarig_verified permanece en false.
+Segundos de cálculo por segundo de audio, en un Apple M3:
 
-## Reproducir la compilación
+| Cadena | ARM64 | x86-64 (Rosetta) |
+|---|---|---|
+| Alpha 15, preset vacío | 0,08 | 0,16 |
+| Alpha 15, una captura | 0,14 | 0,25 |
+| Alpha 15, captura, retardo y reverb | 0,16 | 0,29 |
+| Alpha 15, el preset más pesado del banco de prueba | 0,18 | 0,32 |
+| Alpha 14.1, una captura | 0,15 | 0,22 |
 
-Se utilizó Rust estable, Python 3, el destino x86_64-pc-windows-gnu y MinGW-w64. Configura un compilador C y enlazador para ese destino. Desde la raíz del proyecto ejecuta lo siguiente.
+La 0.5.0 tardaba 0,62 y 1,4 con la captura de la 14.1, y en el Acer unos 3,7. Con esa misma proporción, un preset de la alpha 15 con captura tardaría allí entre 0,65 y 0,85. Es una estimación: en el Acer va bien, pero no se ha medido.
+
+## Cómo funciona
+
+- **El chip** de la pedalera (JieLi AC791N, dos núcleos pi32v2) lo hace [fm1-emu](https://github.com/joakimeriksson/fm1-emu), con los cambios de `vendor/tank.patch`. Un compilador al vuelo traduce su código a x86-64 o ARM64. El intérprete es la referencia: el sonido es idéntico, muestra a muestra.
+- **UltraRig** se lee de sus paquetes oficiales (`src/packages.rs`), que se guardan como vienen. La imagen se decodifica en memoria, como lo hace el controlador de flash del chip (`src/image.rs`), y se comprueba con sus propios CRC. No se modifica ni se guarda decodificada.
+- **Una versión nueva** se prueba entera antes de tocar nada (`src/app/install.rs`): arranca, contesta, encuentra los presets del banco más lleno y suena. Si no, no se instala. Cada versión tiene sus propios bancos, así que volver a la anterior los encuentra como estaban.
+- **Las pedaleras** suenan juntas en `src/rack.rs`, cada una en su hilo. Un cambio de banco se prepara aparte, mientras la de ahora sigue sonando.
+- **El audio** lo marca la tarjeta. Su aviso (`src/asio.rs`) sólo copia muestras a dos colas sin bloqueos (`src/live.rs`). Un hilo con prioridad de audio ejecuta el firmware en bloques de 64 muestras. No hay deriva ni remuestreo.
+- **El editor** es la página de los paquetes oficiales, servida sin cambios desde el propio ordenador (`src/editor.rs`). Cree estar hablando con un puerto serie USB: al otro lado está el puerto USB emulado de la pedalera (`src/port.rs`).
+- **La ventana** (`src/window.c`) es WebView2, la pieza de Microsoft que viene con Windows 11. Muestra la página de la app (`src/ui/`), y dentro de ella los editores. Si no puede, la app se abre en el navegador.
+- **Los bancos** se guardan mientras se toca, en un archivo nuevo que sustituye al anterior cuando está completo (`src/keep.rs`). Si no se puede (el disco está lleno, otro programa tiene cogido el archivo), se sigue intentando mientras la app esté abierta, aunque la pedalera ya tenga otro banco. Lo que se quita va a una papelera.
+- **Los fallos ajenos** no la dejan sin abrir (`src/guard.rs`). Si el controlador de la tarjeta o WebView2 cierran el programa, la siguiente vez arranca sin ellos y lo dice.
+
+## Consola
+
+El mismo programa sirve sin ventana para procesar archivos o hablar con la pedalera. `FIRMWARE.json` es el del paquete oficial, con su `.bin` al lado:
 
 ```sh
-python prepare.py
-rustup target add x86_64-pc-windows-gnu
-cargo build --locked --release --target x86_64-pc-windows-gnu
-python package.py
+# Procesar un WAV de 48 kHz (mono o estéreo) con el preset 1A de un banco
+js-ultrarig-virtual --rig FIRMWARE.json --state mi.banco --wav guitarra.wav salida.wav "AUDIO A2L" "PLOAD 0"
+
+# Dar órdenes a la consola de UltraRig (INFO, STAT, PLIST…)
+js-ultrarig-virtual --rig FIRMWARE.json --state mi.banco
 ```
 
-El ZIP queda en target. El script de preparación descarga exclusivamente las dependencias del emulador desde [fm1-emu en la revisión fijada](https://github.com/joakimeriksson/fm1-emu/tree/80943d68cb508865701e057a755be468e51d8837), comprueba cada archivo contra vendor/SHA256SUMS y rechaza conflictos locales. Requiere Git para aplicar tank.patch a las fuentes MIT del emulador y comprueba el resultado con vendor/TANK-SHA256SUMS. Cargo usa Cargo.lock. El empaquetador incluye los avisos de licencias y SHA256SUMS.txt. Para verificar el ejecutable en PowerShell usa `Get-FileHash .\JS-UltraRig-Virtual.exe -Algorithm SHA256` y compara con ese archivo.
+En Windows el programa no tiene consola: el primer ejemplo procesa el WAV sin mostrar respuestas ni errores, y el segundo no sirve.
 
-### Validación automatizada
+En macOS y Linux no hay ventana ni tarjeta: `js-ultrarig-virtual CARPETA` escribe la dirección de la app, para abrirla en Chrome o Edge.
 
-En Linux x64 se verificaron las pruebas del emulador y del proyecto. Las cuatro pruebas con archivos externos están marcadas como opcionales para que el proyecto se pueda compilar y probar sin distribuir firmware. Cuando se incluyen, comprueban los resultados observados, incluido el fallo reproducible de UltraRig. Las pruebas por sí solas no certifican el procesamiento de audio.
+## Compilar y probar
+
+```sh
+python3 prepare.py
+cargo build --locked --release
+```
+
+`prepare.py` descarga el emulador desde [fm1-emu en la revisión fijada](https://github.com/joakimeriksson/fm1-emu/tree/80943d68cb508865701e057a755be468e51d8837), comprueba cada archivo con `vendor/SHA256SUMS`, aplica `vendor/tank.patch` y comprueba el resultado con `vendor/TANK-SHA256SUMS`. Si encuentra un archivo modificado, se detiene sin tocarlo.
+
+Para Windows hacen falta el destino de Rust y [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), con su carpeta `bin` en el `PATH`:
+
+```sh
+rustup target add x86_64-pc-windows-gnullvm
+python3 package.py
+```
+
+`package.py` deja en `target/` la carpeta de la app y su ZIP. No llevan nada de UltraRig.
 
 ```sh
 cargo test --locked --workspace --release
-export FM1_V15=/ruta/FM-1_015.fwsc
-export TANK_V99=/ruta/TANK-Gv2.fwsc
-export UR141=/ruta/a141pub_g_app.bin
-cargo test --locked --workspace --release -- --include-ignored
-cargo run --locked --release -- "$FM1_V15"
-cargo run --locked --release -- "$TANK_V99"
-cargo run --locked --release -- "$UR141" "$TANK_V99"
+
+# La app entera, usada como la usa su página. PAQUETES: una carpeta sólo con el .tar.gz y el .apk de la alpha 15
+python3 tests/app.py target/release/js-ultrarig-virtual PAQUETES
+
+# Además, con el firmware de verdad
+ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig::
 ```
 
-El ejecutable se compiló de forma cruzada y se revisaron las dependencias PE. Quedan sin probar en Windows la ventana, el JIT, los puertos MIDI y el controlador físico ASIO. No se utilizó el Mac ni se realizaron pruebas físicas.
+Pasan las 332 pruebas del motor (334 en x86-64), las 89 de la app, las 12 de la app entera y las 10 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
 
-## Licencias y consulta al autor
+### Paquetes verificados
 
-[UltraRig](https://github.com/manuaguirre9/ultrarig) conserva su [licencia](https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md) y sus avisos. El autor describe PolyForm Strict 1.0.0 y excepciones específicas. El uso personal no implica permiso general para modificar el firmware o el editor. El proyecto no incluye esos archivos, código del editor, capturas de amplificadores ni instaladores. El núcleo fm1-emu es de Joakim Eriksson y conserva la licencia MIT en vendor/LICENSE. Las dependencias de terceros conservan sus licencias.
+| Archivo | SHA-256 |
+|---|---|
+| `UltraRig-alpha15-v2-win.zip` | `36cbf3f9e6591b7f076f65b07adc291c7b0aac9df609efd8abecd4abec704e0b` |
+| `UltraRig-alpha15-v2-linux-x64.tar.gz` | `71b2116c500ac227aee1c00d08eddf24465552a5607b4a884c2d4af415570ac5` |
+| `UltraRig-alpha15-android.apk` | `1f2614ed5ebf702d2b2498c03bdf763a8d42a110087dfc5bf5e6aa241af65e8d` |
+| `UltraRig-alpha14.1-android.apk` | `000cca2c3c51c44f71b998b8ac617f5ed4579e99a9f86e671344d029544ef3a9` |
+| `a141pub_g_app.bin`, de la alpha 14.1 | `4ac3d8e719af9d454d3d7795b784972fb8cf9cf905d9ef09ba4089e5cc6f6ab9` |
 
-Consulta sugerida para el [autor](https://ultrarig.app/contact?lang=es), pendiente de envío.
+## Qué hubo que arreglar
 
-> Hola, estoy evaluando en privado la ejecución de UltraRig Alpha 14.1 para Tank-G V2 en un Acer con Windows y ASIO, sin pedalera. El paquete V099 de fábrica inicia ambos núcleos en fm1-emu. Con la partición de Alpha 14.1 sin cambios y el estado de referencia de V099 se detiene en la cuarta instrucción aparente, antes de inicializar audio. ¿Existe una interfaz de simulación autorizada o una compilación para emulador que pueda utilizar con tu permiso? Me servirían el punto de entrada, el estado inicial, los requisitos del códec y la forma admitida de conectar el editor. No necesito el código fuente ni redistribuir el firmware. Gracias.
+La versión 0.3.0 se detenía en 0x02000126 tras tres instrucciones. No faltaba ninguna en el emulador ni había fallos en UltraRig:
+
+1. **La imagen se ejecutaba cifrada.** La flash guarda la aplicación codificada en bloques de 32 bytes y el controlador del chip la decodifica al leerla.
+2. **Interrupciones perdidas entre núcleos.** El salto de los tiempos de espera del núcleo 0 pasaba por encima de los avisos del núcleo 1.
+3. **Lectura en la dirección 0.** El análisis anticipado del emulador seguía una llamada que nunca se ejecuta y disparaba la protección de memoria.
+4. **El USB virtual no conocía los puertos serie**, que es por donde hablan UltraRig y su editor.
+5. **El audio sólo modelaba la salida del FM-1**: un canal a 44,1 kHz. La Tank-G usa un canal de salida y otro de entrada a 48 kHz.
+6. **La mitad activa del búfer sólo se indicaba para el canal 3.** Cada canal tiene su bit. Sin él, uno de cada dos bloques salía en silencio.
+
+Cada arreglo tiene su prueba.
+
+## Licencias
+
+- **UltraRig**, su firmware y su editor, es de Manuel Aguirre, con licencia [PolyForm Strict 1.0.0](https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md) y [avisos propios](https://github.com/manuaguirre9/ultrarig/blob/main/NOTICE.md). Permite el uso personal no comercial. No permite modificarlo ni hacer obras basadas en él, y sólo se pueden compartir gratis copias exactas de sus paquetes oficiales, junto con su `LICENSE.md` y su `NOTICE.md`. Este repositorio no contiene nada de UltraRig, y la app se comparte sin la carpeta `datos`.
+- **fm1-emu** es de Joakim Eriksson, licencia MIT, en `vendor/LICENSE`. `vendor/tank.patch` son cambios sobre ese código, con la misma licencia.
+- **WebView2** es de Microsoft: `vendor/webview2` lleva su cabecera, su biblioteca y su licencia.
+
+No subas los `.bin`, `.fwsc`, `.apk`, `.flash`, `.banco` ni los paquetes: `.gitignore` ya los excluye.

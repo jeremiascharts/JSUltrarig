@@ -1,83 +1,124 @@
-JS UltraRig Virtual 0.2.0 | Linux x64 | Ejecución local sin interfaz física
+JS UltraRig 1.0.0 | 28 de diciembre de 2026
+Medido en un Mac (Apple M3), en ARM64 y en x86-64 (Rosetta), con los archivos oficiales de UltraRig
+alpha 15 y 14.1. Lo de Windows, con un PC simulado: su tarjeta ASIO, su ventana y su red. En un
+Windows de verdad va bien, según quien la usa, pero no hay medidas (al final). No se ha comparado
+con una Tank-G real.
 
-FM-1 V015 · SHA-256 verificado
-db1642b2b6fa5c2cccb11ffd13878068bb28601678d3644049f99dc40e7edb8a
-Periféricos del FM-1. Salida física desactivada.
+========================================================================
+Pruebas automáticas · ARM64 y x86-64
 
-Primer byte · PC inicial 0x02000000
-Intérprete · Instrucción desconocida · PC 0x02000000
-CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-JIT solicitado · Instrucción desconocida · PC 0x02000000
-CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-Instrucciones JIT CPU0 0 · contadores y PC coinciden
+Motor (fm1-core, fm1-isa, fm1-soc)                332 en ARM64, 334 en x86-64
+App                                               89
+App con el firmware de verdad                     6 con la alpha 15 y 4 con la 14.1
+App entera, usada como la usa su página           12
+Programas al azar, compilados contra el
+  intérprete, en x86-64                           unos 186.000
 
-Sólo entrada · PC inicial 0x02000120
-Intérprete · Límite de ejecución · PC 0x02001e66
-CPU0 99472485 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 260
-JIT solicitado · Límite de ejecución · PC 0x02001e66
-CPU0 99472485 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 260
-Instrucciones JIT CPU0 86263703 · contadores y PC coinciden
+De los programas al azar, uno dio un resultado distinto: escribe encima de su propio código, en la
+memoria, mientras lo ejecuta. No se ha aclarado si el fallo es del motor o del banco de pruebas.
 
-Con estado inicial · PC inicial 0x02000120
-Intérprete · Segundo núcleo y DMA activos · PC 0x01c04828
-CPU0 39893932 / CPU1 48416 · DMA 16 mitades · PCM 2048 valores · reinicios 1
-JIT solicitado · Segundo núcleo y DMA activos · PC 0x01c04828
-CPU0 39893932 / CPU1 48416 · DMA 16 mitades · PCM 2048 valores · reinicios 1
-Instrucciones JIT CPU0 39441938 · contadores y PC coinciden
+========================================================================
+Sonido · la huella es la misma en ARM64, en x86-64 y con el intérprete
 
-Prueba de fábrica. La actividad de DMA no verifica efectos de UltraRig.
+Alpha 15, una captura NAM A2, 1 s                 e8a3244a23bb7e6d
+Alpha 14.1, paso por el motor, 0,5 s              0ef8b150118561d5
+Alpha 15, los 62 tipos de bloque y 3 presets      65 de 65 iguales
 
-Tank-G V2 V099 · SHA-256 verificado
-7e2a77f5d6706a2acc7ea59ee73d5943ce8b022b2b99f81b8030241cfc4a5877
-Periféricos del FM-1. Salida física desactivada.
+========================================================================
+Cálculo por cadena · segundos por segundo de audio, una pedalera
 
-Primer byte · PC inicial 0x02000000
-Intérprete · Instrucción desconocida · PC 0x02000000
-CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-JIT solicitado · Instrucción desconocida · PC 0x02000000
-CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-Instrucciones JIT CPU0 0 · contadores y PC coinciden
+                                                  ARM64     x86-64 (Rosetta)
+Alpha 15, paso directo                            0,02      0,03
+Alpha 15, preset vacío                            0,08      0,16
+Alpha 15, una captura                             0,14      0,25
+Alpha 15, captura, retardo y reverb               0,16      0,29
+Alpha 15, boost, captura, caja, coro, retardo
+  y reverb                                        0,16      0,28
+Alpha 15, pitch, captura, EQ, retardo y reverb    0,17      0,31
+Alpha 15, el preset más pesado de un banco lleno  0,18      0,32
+Alpha 14.1, una captura                           0,15      0,22
 
-Sólo entrada · PC inicial 0x02000120
-Intérprete · Límite de ejecución · PC 0x0200e2c4
-CPU0 99680285 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 254
-JIT solicitado · Límite de ejecución · PC 0x0200e2c4
-CPU0 99680285 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 254
-Instrucciones JIT CPU0 84523418 · contadores y PC coinciden
+La media de 4 s. En ARM64 ningún bloque pasó de 0,7 veces su tiempo. En Rosetta el peor llega a 1,5:
+lo cubre la reserva.
 
-Con estado inicial · PC inicial 0x02000120
-Intérprete · Límite de ejecución · PC 0x0200de4c
-CPU0 99997015 / CPU1 1212479 · DMA 0 mitades · PCM 0 valores · reinicios 0
-JIT solicitado · Límite de ejecución · PC 0x0200de4c
-CPU0 99997015 / CPU1 1212479 · DMA 0 mitades · PCM 0 valores · reinicios 0
-Instrucciones JIT CPU0 98923577 · contadores y PC coinciden
+========================================================================
+Audio en directo · PC simulado, 48 kHz, alpha 15
 
-Prueba de fábrica. La actividad de DMA no verifica efectos de UltraRig.
+Una pedalera, preset vacío. El retardo incluye la tarjeta simulada.
 
-UltraRig Alpha 14.1 · Tank-G V2 · SHA-256 verificado
-4ac3d8e719af9d454d3d7795b784972fb8cf9cf905d9ef09ba4089e5cc6f6ab9
-Paquete Tank-G V2 V099 verificado. Estado de arranque experimental.
-Periféricos del FM-1. Salida física desactivada.
+Búfer         32      64      128     256     512     1024
+Retardo, ms   10,8    12,1    16,1    24,1    40,1    72,1
+Cortes        0       0       0       0       0       0
 
-Primer byte · PC inicial 0x02000000
-Intérprete · Instrucción desconocida · PC 0x02000000
-CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-JIT solicitado · Instrucción desconocida · PC 0x02000000
-CPU0 0 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-Instrucciones JIT CPU0 0 · contadores y PC coinciden
+========================================================================
+Varias pedaleras
 
-Sólo entrada · PC inicial 0x02000120
-Intérprete · Instrucción desconocida · PC 0x02000126
-CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-JIT solicitado · Instrucción desconocida · PC 0x02000126
-CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-Instrucciones JIT CPU0 0 · contadores y PC coinciden
+Con el búfer de 128, sin contar la tarjeta: dos en serie, 14,7 ms; tres en serie o en paralelo con
+la reserva ya crecida por la carga del Mac, 28 a 39 ms. El retardo que muestra la app es el medido.
 
-Con estado inicial · PC inicial 0x02000120
-Intérprete · Instrucción desconocida · PC 0x02000126
-CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-JIT solicitado · Instrucción desconocida · PC 0x02000126
-CPU0 3 / CPU1 0 · DMA 0 mitades · PCM 0 valores · reinicios 0
-Instrucciones JIT CPU0 0 · contadores y PC coinciden
+========================================================================
+Cuando el ordenador no llega · con las colas de verdad y un motor de mentira
 
-Arranque de UltraRig sin confirmar. No hay procesamiento de guitarra.
+                                        Antes de la 1.0.0      Ahora
+Un tirón de 100 ms, con una carga
+  de 0,5 / 0,85 / 0,95                  0,18 / 0,61 / 1,8 s    0,10 s
+Cambio de preset que tarda 60 ms de
+  más, con las mismas cargas            0,11 / 0,37 / 1,1 s    0,07 s
+Una carga sostenida de 1,01             suena el 4 %           suena el 94 %
+El sonido que vuelve tras un corte      salto de hasta 30      sin salto
+                                        veces lo normal
+
+========================================================================
+PC simulado · en ARM64 y en x86-64
+
+normal        tocar, volumen, MIDI, editor, apagar y cerrar tocando
+cambios       la tarjeta se reinicia, cambia de búfer y de frecuencia mientras suena
+cable         se desenchufa y se vuelve a enchufar, también si vuelve antes de que se note
+panel         el del controlador, abierto mientras se cambia algo en él
+reposo        el equipo duerme y despierta, con la tarjeta callada, sonando o encontrada otra vez
+errores       tarjeta ocupada, frecuencia fija, búfer enorme, canales y formatos que no hay
+sin tarjeta   editar sin sonido
+midi          el teclado MIDI se conecta y se desconecta
+avisos        guitarra que no llega, búfer rechazado, tarjeta que entrega tarde
+cortes        uno al empezar no cuenta; después sí, y la reserva crece
+pedaleras     varias en serie y en paralelo, y una que se queda sola
+actualizar    con sonido, y sus bancos
+muere         el controlador cierra el programa al abrirse, al sonar, o no contesta
+búferes       de 32 a 1024
+captura       un banco lleno de presets con capturas y efectos
+zip           abierta desde dentro del ZIP
+
+Todos terminan bien en los dos. Con el Mac muy cargado, dos necesitaron repetirse en x86-64.
+Uno de ellos, el de la captura, por un silencio de 67 ms mientras el Mac compilaba. En tres
+pasadas más, a la vez y sin compilar nada, los únicos silencios fueron los de los cambios de
+preset y uno de 8 a 10 ms a los 6 s de arrancar. Ése es del firmware: en ARM sale igual, sin que
+la app pierda nada. Con el Mac asfixiado a propósito salen como el primero, de 70 ms o más: 45
+en cuatro segundos, y la app contó 45 cortes.
+
+Al cambiar de preset, el firmware calla unos 55 ms. La primera vez que suena un preset con
+bloques nuevos el motor tiene que compilarlos, y en x86-64 emulado fueron de 200 a 240 ms.
+
+========================================================================
+Ventana simulada · src/window.c con un Windows y un WebView2 de mentira
+
+98 casos y 2.000 sesiones al azar, con 242 fallos provocados (WebView2 que no está, que no arranca, que
+se cae o que tarda; el equipo que duerme, la pantalla que cambia de escala, cerrar en cualquier
+momento): ninguno la deja sin abrir ni sin cerrar.
+
+========================================================================
+Actualizar · publicaciones simuladas
+
+Con otra versión más nueva, corregida, más grande o más pequeña, con otro nombre dentro, con
+archivos junto a la página, con un solo paquete cambiado, final o beta, de otra pedalera, sin el dato
+de dónde guarda, que se reinicia, que no suena, que pierde presets o que los lista de más: se instala
+con sus bancos cuando sirve, y cuando no, dice por qué y todo sigue como estaba. 
+
+========================================================================
+Lo que se sabe del Acer (procesador Intel, unos 8 GB, Windows 11)
+
+- 0.5.0, con la 14.1: unos 3,7 s de cálculo por segundo de audio. No llegaba.
+- 0.7.0, con la 14.1 y su captura: suena bien, según quien la usa. No se ha medido.
+- 1.0.0 (28 de diciembre de 2026): va bien, según quien la usa. No se ha medido.
+- Una pedalera con la alpha 15 y una captura cuesta un 11 % menos que aquélla con la 14.1. Las cadenas
+  más cargadas que se han probado, entre un 25 % menos y un 10 % más. Son instrucciones del
+  procesador, contadas en el Mac.
