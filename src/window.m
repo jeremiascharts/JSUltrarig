@@ -46,6 +46,7 @@ static NSString *taken(const unichar *text)
 }
 
 static App *it;
+BOOL window_listens;        // Core MIDI has been used here (`cable.m`)
 
 // ---- MIDI, and whatever is plugged in or out
 
@@ -83,6 +84,7 @@ static App *it;
         for (UInt32 i = 0; i < list->numPackets; i++, p = MIDIPacketNext(p))
             app_midi_bytes(p->data, p->length);
     });
+    window_listens = YES;
     for (NSNumber *what in @[ @(kAudioHardwarePropertyDevices), @(kAudioHardwarePropertyDefaultInputDevice),
                               @(kAudioHardwarePropertyDefaultOutputDevice) ]) {
         AudioObjectPropertyAddress at = {what.unsignedIntValue, kAudioObjectPropertyScopeGlobal, 0};

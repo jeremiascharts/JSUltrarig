@@ -1,11 +1,11 @@
-// The Mac's sound cards (Core Audio), for `coreaudio.rs`, which has the words and says when. A card is
-// a device with inputs and outputs, all in one clock. The Mac's own microphone and speakers are two:
-// they are joined here in one, for as long as they play.
+// The Mac's sound cards (Core Audio), for `card.rs`, which has the words and says when. A card is
+// a device with inputs and outputs, all in one clock. The Mac's own microphone and speakers are two, and so
+// are some USB cards: they are joined here in one, for as long as they play.
 #import <AVFoundation/AVFoundation.h>
 #import <CoreAudio/CoreAudio.h>
 
 enum { MOST = 2048 };       // frames at a time: `live::MOST`
-enum { FINE, GONE, RATE, CHANNELS, REFUSED };       // `coreaudio::Wrong`
+enum { FINE, GONE, RATE, CHANNELS, REFUSED };       // `card::open`
 static const Float64 HZ = 48000;
 
 struct card {
@@ -17,6 +17,7 @@ void card_turn(const float *in, float *left, float *right, uint32_t frames);
 
 static struct {
     AudioObjectID it, parts[2];     // (the two that were joined, or none)
+    BOOL own;                       // they are the Mac's own two
     AudioDeviceIOProcID proc;
     UInt32 frames, first, input, output;    // (`first`: the inputs before those of the way in)
 } card;
@@ -88,6 +89,21 @@ static BOOL two(AudioObjectID of[2])
            channels(of[1], kAudioObjectPropertyScopeOutput) >= 2;
 }
 
+/// Whether the card with that name is two devices: one with its way in, and one with its way out.
+static BOOL halves(NSString *which, AudioObjectID of[2])
+{
+    NSData *all = list(kAudioObjectSystemObject, kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal);
+    const AudioObjectID *d = all.bytes;
+    of[0] = of[1] = 0;
+    for (NSUInteger i = 0; i < all.length / sizeof *d; i++) {
+        BOOL in = channels(d[i], kAudioObjectPropertyScopeInput) != 0;
+        BOOL out = channels(d[i], kAudioObjectPropertyScopeOutput) >= 2;
+        if (in != out && [name(d[i], kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0) isEqualToString:which])
+            of[out] = d[i];
+    }
+    return of[0] && of[1];
+}
+
 static NSArray<NSNumber *> *cards(void)
 {
     NSMutableArray *real = [NSMutableArray new], *others = [NSMutableArray new];
@@ -112,13 +128,41 @@ static void give(NSArray<NSString *> *lines, char *out, size_t cap)
     out[used] = 0;
 }
 
+/// The names of the cards there are: of all, or of those that are a pedal, which are known by their maker
+/// (M-VAVE's Tanks, and the Cube Baby's chip).
+static NSMutableArray<NSString *> *named(BOOL pedals)
+{
+    NSMutableArray *names = [NSMutableArray new];
+    AudioObjectID both[2];
+    NSData *all = list(kAudioObjectSystemObject, kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal);
+    NSMutableArray<NSNumber *> *some = [cards() mutableCopy];
+    const AudioObjectID *d = all.bytes;
+    for (NSUInteger i = 0; i < all.length / sizeof *d; i++)
+        if (halves(name(d[i], kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0), both) && both[1] == d[i])
+            [some addObject:@(d[i])];
+    for (NSNumber *one in some) {
+        AudioObjectID it = one.unsignedIntValue;
+        NSString *model = name(it, kAudioDevicePropertyModelUID, kAudioObjectPropertyScopeGlobal, 0).uppercaseString;
+        if (!pedals || [model containsString:@":3654:"] || [model containsString:@":301A:"])
+            [names addObject:name(it, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0)];
+    }
+    return names;
+}
+
+/// The first of them, or nothing.
+void card_pedal(char *out, size_t cap)
+{
+    @autoreleasepool {
+        NSArray *all = named(YES);
+        give(all.count ? @[ all[0] ] : @[], out, cap);
+    }
+}
+
 /// The cards there are, one a line. `own`: the Mac's own two, if they are two.
 void card_list(const char *own, char *out, size_t cap)
 {
     @autoreleasepool {
-        NSMutableArray *names = [NSMutableArray new];
-        for (NSNumber *d in cards())
-            [names addObject:name(d.unsignedIntValue, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0)];
+        NSMutableArray *names = named(NO);
         AudioObjectID both[2];
         if (two(both))
             [names addObject:@(own)];
@@ -250,22 +294,21 @@ int card_open(const char *which, const char *own, uint32_t input, uint32_t outpu
     @autoreleasepool {
         card_close();
         memset(is, 0, sizeof *is);
-        if (!strcmp(which, own)) {
-            if (!two(card.parts))
+        card.own = !strcmp(which, own);
+        for (NSNumber *d in cards())
+            if (!card.it && [name(d.unsignedIntValue, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0)
+                                isEqualToString:@(which)])
+                card.it = d.unsignedIntValue;
+        if (card.it) {
+            is->was = rate(card.it);
+        } else {
+            if (!(card.own ? two(card.parts) : halves(@(which), card.parts)))
                 return GONE;
             is->was = rate(card.parts[1]);
             if (!tuned(card.parts[0]) || !tuned(card.parts[1]))
                 return RATE;
             if (!(card.it = joined(card.parts)))
                 return REFUSED;
-        } else {
-            for (NSNumber *d in cards())
-                if (!card.it && [name(d.unsignedIntValue, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, 0)
-                                    isEqualToString:@(which)])
-                    card.it = d.unsignedIntValue;
-            if (!card.it)
-                return GONE;
-            is->was = rate(card.it);
         }
         if (!tuned(card.it))
             return RATE;
@@ -316,7 +359,7 @@ int card_same(void)
     AudioObjectID both[2];
     return rate(card.it) == HZ &&
            number(card.it, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal) == card.frames &&
-           (!card.parts[0] || (two(both) && !memcmp(both, card.parts, sizeof both)));
+           (!card.own || (two(both) && !memcmp(both, card.parts, sizeof both)));
 }
 
 int card_there(void)

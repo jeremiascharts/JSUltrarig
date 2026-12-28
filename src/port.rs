@@ -20,6 +20,8 @@ pub enum Say {
     Bytes(Vec<u8>),
     /// One whole message.
     Midi(Vec<u8>),
+    /// Somebody steps on a footswitch (0: A), or takes the foot off it.
+    Foot(usize, bool),
 }
 
 /// What is at the other end of the cable.
@@ -47,6 +49,8 @@ struct State {
     /// The line of its console that isn't whole yet, and where the pedal is, as the last one said.
     line: Vec<u8>,
     at: Option<At>,
+    /// When somebody last told it something.
+    told: Option<Instant>,
 }
 
 /// Its preset and its scene, from 0. Below that, none.
@@ -54,7 +58,7 @@ pub type At = [i32; 2];
 
 /// Where the pedal is, if this is the line of its console that says it. Its editor asks for it several times a
 /// second.
-fn place(line: &[u8]) -> Option<At> {
+pub fn place(line: &[u8]) -> Option<At> {
     let line = std::str::from_utf8(line).ok()?.strip_prefix("LVL ")?;
     let number = |name| line.split_whitespace().find_map(|w| w.strip_prefix(name)?.parse().ok());
     Some([number("p=")?, number("s=")?])
@@ -81,6 +85,7 @@ impl Port {
                 came: 0,
                 line: Vec::new(),
                 at: None,
+                told: None,
             }),
             news: Condvar::new(),
         }
@@ -109,6 +114,11 @@ impl Port {
     /// Where the pedal is, once its editor has asked for it.
     pub fn at(&self) -> Option<At> {
         self.lock().at
+    }
+
+    /// Somebody has told it something in this time: its editor, that is in sight, or a controller.
+    pub fn in_use(&self, time: Duration) -> bool {
+        self.lock().told.is_some_and(|t| t.elapsed() < time)
     }
 
     /// The pedal wasn't switched off after all. For whoever had let go of it: as if it had been
@@ -230,15 +240,24 @@ impl Port {
         }
         s.came += bytes.len();
         s.waiting += bytes.len();
+        s.told = Some(Instant::now());
         s.to.push_back(Say::Bytes(bytes.into()));
         true
     }
 
     pub fn midi(&self, message: &[u8]) {
+        self.push(message.len(), Say::Midi(message.into()));
+    }
+
+    pub fn foot(&self, which: usize, down: bool) {
+        self.push(1, Say::Foot(which, down));
+    }
+
+    fn push(&self, size: usize, say: Say) {
         let mut s = self.lock();
         if s.session != 0 && s.waiting < MOST {
-            s.waiting += message.len();
-            s.to.push_back(Say::Midi(message.into()));
+            s.waiting += size;
+            s.to.push_back(say);
         }
     }
 

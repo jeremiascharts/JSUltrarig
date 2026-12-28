@@ -193,6 +193,7 @@ impl Shared {
                 }
                 if changes != n {
                     changes = n;
+                    self.fetch(); // (or, if the program broke, all since the project was last saved would be lost)
                     self.same.store(false, Relaxed);
                     self.news.fetch_or(STATE, Relaxed);
                 }
@@ -204,6 +205,20 @@ impl Shared {
             child.wait()?;
         }
         Ok(why)
+    }
+}
+
+impl Shared {
+    /// What the project has to keep, as it is now, if there is somebody to ask.
+    fn fetch(&self) {
+        let page = lock(&self.page).clone();
+        if let Page::Is(address) = page {
+            let mut kept = Vec::new();
+            if ask(&address, "project").and_then(|mut l| l.read_to_end(&mut kept)).is_ok_and(|n| n > 0) {
+                *lock(&self.kept) = kept;
+                self.same.store(true, Relaxed);
+            }
+        }
     }
 }
 
@@ -225,11 +240,11 @@ impl Engine {
     }
 
     fn start(&self) {
-        if !self.starts() {
+        let mut runs = lock(&self.runs);
+        if runs.as_ref().is_none_or(JoinHandle::is_finished) {
             let shared = self.shared.clone();
             *lock(&shared.page) = Page::default();
-            let run = std::thread::Builder::new().name("motor del plugin".into()).spawn(move || shared.run());
-            *lock(&self.runs) = run.ok();
+            *runs = std::thread::Builder::new().name("motor del plugin".into()).spawn(move || shared.run()).ok();
         }
     }
 
@@ -253,14 +268,7 @@ impl Engine {
 
     /// The pedals' delay, for it to be known before the program begins, and what the program keeps.
     fn state(&self) -> Vec<u8> {
-        let page = lock(&self.shared.page).clone();
-        if let Page::Is(address) = page {
-            let mut kept = Vec::new();
-            if ask(&address, "project").and_then(|mut l| l.read_to_end(&mut kept)).is_ok_and(|n| n > 0) {
-                *lock(&self.shared.kept) = kept;
-                self.shared.same.store(true, Relaxed);
-            }
-        }
+        self.shared.fetch();
         [&self.shared.delay.load(Relaxed).to_le_bytes()[..], &lock(&self.shared.kept)].concat()
     }
 

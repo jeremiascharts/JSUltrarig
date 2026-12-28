@@ -67,8 +67,8 @@ pub trait Owner: Sync {
     fn changed(&self, since: usize) -> bool;
     fn over(&self) -> bool;
     fn tell(&self, now: Now);
-    /// A card is about to be opened. An error: it isn't to be, and why.
-    fn may_open(&self, choice: &Choice) -> Result<(), String>;
+    /// A card is about to be opened. An error: it isn't to be, and why. (Or it is by another input.)
+    fn may_open(&self, choice: &mut Choice) -> Result<(), String>;
     /// A session with a card has ended, and `LINK` still has its figures.
     fn played(&self, choice: &Choice);
 }
@@ -76,15 +76,15 @@ pub trait Owner: Sync {
 /// Until its owner says that it is over.
 pub fn run(owner: &dyn Owner) {
     while !owner.over() {
-        let (choice, reserve, since) = owner.wanted();
+        let (mut choice, reserve, since) = owner.wanted();
         let stop = || owner.changed(since);
         if choice.card.is_empty() {
             owner.tell(Now::Off);
             live::no_card(&LINK, guitar(), stop);
             continue;
         }
-        let played = owner.may_open(&choice).and_then(|()| {
-            owner.tell(Now::Starting);
+        owner.tell(Now::Starting);
+        let played = owner.may_open(&mut choice).and_then(|()| {
             let played = asio::play(&choice, reserve, &stop, &|has| owner.tell(Now::On(has.clone())));
             owner.played(&choice);
             played
@@ -96,18 +96,52 @@ pub fn run(owner: &dyn Owner) {
     }
 }
 
-#[cfg(any(windows, simulated))]
+#[cfg(simulated)]
 #[path = "asio.rs"]
 pub mod asio;
+#[cfg(all(windows, not(simulated)))]
+#[path = "asio.rs"]
+mod driver;
+
+/// The cards with an ASIO driver, and a pedal, which has none.
+#[cfg(all(windows, not(simulated)))]
+pub mod asio {
+    use super::{card, driver, Choice, Has};
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    /// What plays, or did the last time, has a driver.
+    static HAS: AtomicBool = AtomicBool::new(true);
+
+    pub use super::card::pedal;
+
+    pub fn list() -> Vec<String> {
+        driver::list().into_iter().chain(card::pedal()).collect()
+    }
+    pub fn panel() {
+        if HAS.load(Relaxed) { driver::panel() } else { card::panel() }
+    }
+    pub fn play(
+        choice: &Choice,
+        reserve: usize,
+        stop: &(dyn Fn() -> bool + Sync),
+        tell: &(dyn Fn(&Has) + Sync),
+    ) -> Result<(), String> {
+        let has = driver::list().contains(&choice.card);
+        HAS.store(has, Relaxed);
+        (if has { driver::play } else { card::play })(choice, reserve, stop, tell)
+    }
+    pub fn report() -> String {
+        if HAS.load(Relaxed) { driver::report() } else { card::report() }
+    }
+}
 
 #[cfg(any(windows, simulated))]
 fn guitar() -> &'static [i32] {
     &[]
 }
 
-#[cfg(all(target_os = "macos", not(simulated)))]
-#[path = "coreaudio.rs"]
-mod coreaudio;
+#[cfg(all(any(windows, target_os = "macos"), not(simulated)))]
+#[path = "card.rs"]
+pub mod card;
 
 /// Where there is no ASIO: a Mac's cards, or one that plays a file to nobody, at its pace, for the
 /// program to be looked at (`main`: with a folder to look at).
@@ -117,7 +151,7 @@ pub mod asio {
     use crate::live::{self, LINK};
 
     #[cfg(target_os = "macos")]
-    use super::coreaudio as its;
+    use super::card as its;
     #[cfg(target_os = "macos")]
     fn looked_at() -> bool {
         std::env::args_os().len() > 1
@@ -130,6 +164,14 @@ pub mod asio {
             return its::list();
         }
         vec![NAME.into()]
+    }
+    /// (`PEDALERA`: that one is a pedal, whose MIDI there is.)
+    pub fn pedal() -> Option<String> {
+        #[cfg(target_os = "macos")]
+        if !looked_at() {
+            return its::pedal();
+        }
+        std::env::var_os("PEDALERA").map(|_| NAME.into())
     }
     pub fn panel() {
         #[cfg(target_os = "macos")]

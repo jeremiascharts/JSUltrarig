@@ -430,14 +430,16 @@ function fill(select, options, value) {
 
 function renderSheet() {
   const s = state.sound, u = state.ultrarig;
-  fill($("card"), [...s.cards.map(c => [c, c]), ["", "Ninguna (sólo para editar)"]], s.card);
+  fill($("card"), [...s.cards.map(c => [c, c === s.pedal ? `${c} (tu pedalera)` : c]), ["", "Ninguna (sólo para editar)"]], s.card);
   fill($("input"), s.inputs.map((name, i) => [i, name]), s.input);
   fill($("output"), s.outputs.map((name, i) => [2 * i, name]), s.output);
   fill($("buffer"), [[0, "El que diga la tarjeta"], ...[32, 64, 128, 256, 512, 1024].map(n => [n, `${n} muestras (${number(n / 48, 1)} ms)`])], s.buffer);
   fill($("midi"), [["", "Ninguno"], ...[...new Set([...s.midis, ...(s.midi ? [s.midi] : [])])].map(m => [m, s.midis.includes(m) ? m : `${m} (desconectado)`])], s.midi);
-  for (const id of ["input", "output", "buffer"]) $(id).disabled = !s.card;
+  for (const id of ["input", "output", "buffer"]) $(id).disabled = !s.card || id === "input" && s.card === s.pedal;
   $("sound-error").textContent = s.text;
   $("sound-error").hidden = !s.text;
+  $("of-pedal").textContent = s.of_pedal;
+  $("of-pedal").hidden = !s.of_pedal;
   $("retry").hidden = s.state !== "error" && s.cards.length > 0;
   $("retry").textContent = s.cards.length ? "Volver a intentar" : "Volver a buscar tarjetas";
   $("card-panel").hidden = s.state !== "on";

@@ -1,0 +1,148 @@
+// The cable to a real pedal in Windows, for `app/real.rs`, which knows what to say: its MIDI, and the serial
+// port of a Tank's console. (`cable.m` is the same for the Mac.)
+#define UNICODE
+#define WIN32_LEAN_AND_MEAN
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#include <windows.h>
+#include <mmsystem.h>
+#include <cfgmgr32.h>
+#include <stdint.h>
+#include <wchar.h>
+
+enum { SERIAL = 1, HEARS = 2, SPEAKS = 4, BUSY = 8 };   // `Cable::open`
+enum { ROOMS = 4, BYTES = 1024 };
+
+void cable_midi(const uint8_t *bytes, size_t n);        // whatever comes by MIDI, from any thread
+
+static const GUID PORTS = {0x86e0d1e0, 0x8089, 0x11d0, {0x9c, 0xe4, 0x08, 0x00, 0x3e, 0x30, 0x1f, 0x73}};
+static HANDLE port = INVALID_HANDLE_VALUE;
+static HMIDIIN in;
+static HMIDIOUT out;
+static MIDIHDR rooms[ROOMS];    // where Windows leaves the long messages
+static char page[ROOMS][BYTES];
+
+static BOOL has(const WCHAR *text, const WCHAR *what)
+{
+    for (; *text; text++)
+        if (!_wcsnicmp(text, what, wcslen(what)))
+            return TRUE;
+    return FALSE;
+}
+
+static void CALLBACK heard(HMIDIIN from, UINT what, DWORD_PTR nothing, DWORD_PTR a, DWORD_PTR b)
+{
+    (void)nothing, (void)b;
+    if (what == MIM_DATA) {
+        const uint8_t m[] = {a & 0xff, a >> 8 & 0xff, a >> 16 & 0xff};
+        cable_midi(m, sizeof m);
+    } else if (what == MIM_LONGDATA && in) {    // (none: it is being closed, and gives them back)
+        cable_midi((const uint8_t *)((MIDIHDR *)a)->lpData, ((MIDIHDR *)a)->dwBytesRecorded);
+        midiInAddBuffer(from, (MIDIHDR *)a, sizeof(MIDIHDR));
+    }
+}
+
+static int serial(void)
+{
+    static WCHAR all[8192];
+    int is = 0;
+    if (CM_Get_Device_Interface_ListW((GUID *)&PORTS, NULL, all, 8192, CM_GET_DEVICE_INTERFACE_LIST_PRESENT))
+        return 0;
+    for (const WCHAR *w = all; *w && !(is & SERIAL); w += wcslen(w) + 1) {
+        if (!has(w, L"vid_3654"))
+            continue;
+        port = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        is |= port != INVALID_HANDLE_VALUE ? SERIAL : GetLastError() == ERROR_ACCESS_DENIED ? BUSY : 0;
+    }
+    if (is & SERIAL) {
+        // (a read brings what there is, or waits this long for something)
+        COMMTIMEOUTS times = {MAXDWORD, MAXDWORD, 20, 0, 500};
+        DCB how = {.DCBlength = sizeof how};
+        GetCommState(port, &how);
+        how.BaudRate = 115200;
+        how.ByteSize = 8;
+        how.Parity = NOPARITY;
+        how.StopBits = ONESTOPBIT;
+        how.fBinary = TRUE;
+        how.fNull = how.fOutX = how.fInX = how.fOutxCtsFlow = how.fOutxDsrFlow = FALSE;
+        how.fDtrControl = DTR_CONTROL_ENABLE;
+        how.fRtsControl = RTS_CONTROL_ENABLE;
+        SetCommState(port, &how);
+        SetCommTimeouts(port, &times);
+        PurgeComm(port, PURGE_RXCLEAR | PURGE_TXCLEAR);
+    }
+    return is;
+}
+
+void cable_close(void)
+{
+    if (port != INVALID_HANDLE_VALUE)
+        CloseHandle(port);
+    HMIDIIN was = in;
+    in = NULL;
+    if (was) {
+        midiInReset(was);
+        for (int i = 0; i < ROOMS; i++)
+            midiInUnprepareHeader(was, &rooms[i], sizeof *rooms);
+        midiInClose(was);
+    }
+    if (out)
+        midiOutClose(out);
+    port = INVALID_HANDLE_VALUE;
+    out = NULL;
+}
+
+int cable_open(void)
+{
+    cable_close();
+    int is = serial();
+    for (UINT i = 0, n = midiInGetNumDevs(); i < n && !in; i++) {
+        MIDIINCAPSW c;
+        if (midiInGetDevCapsW(i, &c, sizeof c) || !has(c.szPname, L"ultrarig"))
+            continue;
+        if (midiInOpen(&in, i, (DWORD_PTR)heard, 0, CALLBACK_FUNCTION)) {
+            in = NULL;
+            is |= BUSY;
+        }
+    }
+    for (UINT i = 0, n = midiOutGetNumDevs(); i < n && !out; i++) {
+        MIDIOUTCAPSW c;
+        if (!midiOutGetDevCapsW(i, &c, sizeof c) && has(c.szPname, L"ultrarig") && midiOutOpen(&out, i, 0, 0, CALLBACK_NULL))
+            out = NULL;
+    }
+    if (in) {
+        for (int i = 0; i < ROOMS; i++) {
+            rooms[i] = (MIDIHDR){.lpData = page[i], .dwBufferLength = BYTES};
+            midiInPrepareHeader(in, &rooms[i], sizeof *rooms);
+            midiInAddBuffer(in, &rooms[i], sizeof *rooms);
+        }
+        midiInStart(in);
+    }
+    return is | (in ? HEARS : 0) | (out ? SPEAKS : 0);
+}
+
+// To its console: by the serial port, or else a whole long message. 0: it didn't get there.
+int cable_send(const uint8_t *bytes, size_t n)
+{
+    DWORD sent = 0;
+    if (port != INVALID_HANDLE_VALUE)
+        return WriteFile(port, bytes, (DWORD)n, &sent, NULL) && sent == n;
+    MIDIHDR m = {.lpData = (char *)bytes, .dwBufferLength = (DWORD)n};
+    if (!out || midiOutPrepareHeader(out, &m, sizeof m))
+        return 0;
+    BOOL well = !midiOutLongMsg(out, &m, sizeof m);
+    for (int i = 0; well && i < 500 && !(m.dwFlags & MHDR_DONE); i++)
+        Sleep(1);
+    if (well && !(m.dwFlags & MHDR_DONE))
+        midiOutReset(out);      // (it is given back whatever happens)
+    midiOutUnprepareHeader(out, &m, sizeof m);
+    return well;
+}
+
+// What the serial port has, or gets in a moment. -1: it isn't there any more.
+int cable_read(uint8_t *to, size_t cap)
+{
+    DWORD n = 0;
+    return ReadFile(port, to, (DWORD)cap, &n, NULL) ? (int)n : -1;
+}

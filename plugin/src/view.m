@@ -25,14 +25,14 @@
 
 - (void)look
 {
-    tick(with);
     char text[1200];
     BOOL there = engine_page(engine, text, sizeof text);
     NSString *now = @(text);
-    if (!page.window || [now isEqual:seen])
-        return;
-    seen = now;
-    there ? [page show:[NSURL URLWithString:now]] : [page say:now];
+    if (page.window && ![now isEqual:seen]) {
+        seen = now;
+        there ? [page show:[NSURL URLWithString:now]] : [page say:now];
+    }
+    tick(with);     // (the last: the project may do anything when it is told)
 }
 
 @end

@@ -435,9 +435,9 @@ struct Sight {
         switch (m) {
         case WM_TIMER:
             ticks++;
-            tick(with);
             if (GetWindowLong(win, GWL_STYLE) & WS_VISIBLE)
                 look();
+            tick(with); // (the last: the project may do anything when it is told)
             return 0;
         case WM_PAINT:
             return paint(), 0;

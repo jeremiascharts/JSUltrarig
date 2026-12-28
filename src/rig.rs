@@ -4,7 +4,7 @@ use crate::{
     firmware::{Firmware, TOP},
     keep::{self, Keeper, Memory},
     live::BLOCK,
-    port::{Device, Say},
+    port::{self, At, Device, Say},
     rack::Player,
     wav,
 };
@@ -47,6 +47,10 @@ const LIVE_WAIT: u64 = 4 * BLOCK as u64;
 /// Its MASTER knob all the way up (0 dB: the volume is the app's), and a full battery (4.2 V).
 const MASTER: Action = Action::Adc { ch: 3, value: 1023 };
 const BATTERY: Action = Action::Adc { ch: 8, value: 651 };
+/// Its footswitches, A to D: the pin that each one takes low (port, bit).
+const FEET: [(u8, u8); 4] = [(0, 10), (7, 9), (7, 7), (7, 6)];
+/// It looks at them once in a while: whatever happens to them has to last this long (in seconds, the inverse).
+const FOOT: u64 = 50;
 
 pub struct Rig {
     m: Machine,
@@ -60,6 +64,8 @@ pub struct Rig {
     stopped: bool,
     /// Its own time when it was ready to be played.
     began: u64,
+    /// And when its footswitches may change again.
+    foot: u64,
     /// The flash's changes when it was last looked at, when that was, and those already kept.
     changes: u32,
     since: u64,
@@ -107,6 +113,7 @@ impl Rig {
             began: 0,
             since: 0,
             keeper: None,
+            foot: 0,
         })
     }
 
@@ -300,6 +307,13 @@ impl Rig {
         &self.m.soc.flash.mem[self.memory..TOP]
     }
 
+    /// Its preset and its scene, for the last time.
+    pub fn place(&mut self) -> Option<At> {
+        self.stop = Arc::default();
+        self.m.soc.usb.serial_set(true);
+        self.command("LVL").ok()?.lines().find_map(|l| port::place(l.as_bytes()))
+    }
+
     /// It has saved something that isn't in its bank yet.
     pub fn owes(&self) -> bool {
         self.m.soc.flash.revision != self.kept
@@ -333,6 +347,13 @@ impl Device for Rig {
             }
             Say::Bytes(b) => usb.serial_send(&b),
             Say::Midi(m) => usb.midi_send(&m),
+            Say::Foot(which, down) => {
+                let Some(&(port, bit)) = FEET.get(which) else { return };
+                let pins = &mut self.m.soc.periph;
+                let at = pins.cycles.max(self.foot);
+                self.foot = at + pins.hz / FOOT;
+                pins.schedule(at, Action::Pin { port, bit, low: down });
+            }
         }
     }
     fn said(&mut self, to: &mut Vec<u8>) {
@@ -633,6 +654,23 @@ pub mod tests {
         let mut rig = Rig::start(&firmware, Some(&state), Arc::default()).unwrap();
         assert!(rig.command("PLIST").unwrap().contains("'Prueba'"));
         assert!(!rig.owes());
+    }
+
+    /// At once or not, one that is stepped on through its port is heard by its program.
+    #[test]
+    #[ignore = "requiere ULTRARIG"]
+    fn its_footswitches_are_stepped_on_from_the_computer() {
+        let mut rig = Rig::start(&firmware(), None, Arc::default()).unwrap();
+        rig.command("AUDIO A2L").unwrap();
+        rig.play(&[0; 96_000]).unwrap();
+        for foot in 0..FEET.len() {
+            rig.hear(Say::Foot(foot, true));
+            rig.hear(Say::Foot(foot, false));
+            rig.play(&[0; 48_000]).unwrap();
+            let said = rig.command("EVT 50").unwrap();
+            assert!(said.contains(&format!(" fsw {foot} ")), "{said}");
+        }
+        assert_eq!(rig.command("EVT 50").unwrap().matches(" fsw ").count(), FEET.len());
     }
 
     /// Compiled or not, on this processor or on another: the same samples.

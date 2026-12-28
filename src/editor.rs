@@ -149,7 +149,7 @@ mod tests {
             match say {
                 Say::Open(open) => self.open = open,
                 Say::Bytes(b) => self.text.extend(b),
-                Say::Midi(_) => {}
+                Say::Midi(_) | Say::Foot(..) => {}
             }
         }
         fn said(&mut self, to: &mut Vec<u8>) {

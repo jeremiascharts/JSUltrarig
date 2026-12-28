@@ -14,6 +14,8 @@ use std::{
 /// What a project keeps begins with this, and it isn't more than this once it is read.
 const KEPT: &[u8; 8] = b"JSURDAW\x01";
 const MOST_KEPT: usize = 64 << 20;
+/// Between two looks at whether there is something to do.
+const PAUSE: Duration = Duration::from_millis(3);
 /// Between two looks at what the plugin has to know.
 const LOOK: Duration = Duration::from_millis(200);
 /// The most that a block waits for the pedals: more, and they have stopped. (A project that is written to
@@ -21,6 +23,9 @@ const LOOK: Duration = Duration::from_millis(200);
 const LATE: [Duration; 2] = [Duration::from_millis(100), Duration::from_secs(10)];
 /// With nothing asked for in this many ms, the project has stopped. (It may work in advance, and rest.)
 const STOPPED: [i32; 2] = [1_000, 20_000];
+/// With no sound to make, and nobody at their editors for this long, the pedals stop: a track that is frozen
+/// leaves its processor to the others.
+const IDLE: Duration = Duration::from_secs(5);
 /// For what a pedal that has just begun to play begins with to be over.
 const FADED: Duration = Duration::from_millis(150);
 
@@ -134,9 +139,8 @@ fn unpack(kept: &[u8], app: &Store, mine: &Store) -> Result<(), String> {
         let memory = keep::decode(file).ok_or("está dañado".to_string());
         let memory = memory.and_then(|m| if let Some(start) = start { carry(m, start) } else { Ok(m) });
         let bank = String::from_utf8_lossy(bank);
-        if let Err(e) = memory.and_then(|m| mine.create(&set.version, &bank, &m)) {
-            LINK.note(&format!("El banco «{bank}» del proyecto: {e}"));
-        }
+        let done = memory.and_then(|m| mine.create(&set.version, &bank, &m));
+        done.map_err(|e| format!("El banco «{bank}» del proyecto: {e}"))?; // (the same: it would be lost)
     }
     mine.borrow(&set.version)?;
     keep::put(&mine.file(SETTINGS), &[&set.file()]).map_err(|e| format!("No se pudo escribir: {e}"))
@@ -172,16 +176,27 @@ impl App {
         Ok(true)
     }
 
-    /// The sound of the project, until the end. While it asks for nothing, the pedals go on: somebody may be
+    /// The sound of the project, until the end. While it asks for nothing, the pedals go on for whoever may be
     /// looking at their editors.
     pub(super) fn play_in(&self, line: &Mutex<Option<TcpStream>>) {
         let mut now: Option<TcpStream> = None;
         loop {
             Owner::tell(self, Now::Off);
-            live::no_card(&LINK, &[], || {
+            let mut asked = || {
                 now = lock(line).take().or_else(|| now.take());
                 Owner::over(self) || now.as_ref().is_some_and(|l| poll::ready(l, 0))
+            };
+            let used = || self.ports.iter().any(|p| p.in_use(IDLE)) || !self.all_on();
+            let mut since = Instant::now();
+            live::no_card(&LINK, &[], || {
+                if used() {
+                    since = Instant::now();
+                }
+                asked() || since.elapsed() > IDLE
             });
+            while !asked() && !used() {
+                std::thread::sleep(PAUSE);
+            }
             if Owner::over(self) {
                 return;
             }

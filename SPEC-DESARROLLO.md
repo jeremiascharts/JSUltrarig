@@ -1,6 +1,6 @@
 # Especificación de continuación de JS UltraRig
 
-Actualización del 28 de diciembre de 2026, con la 1.3.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
+Actualización del 28 de diciembre de 2026, con la 1.4.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
 
 ## Dónde está el proyecto
 
@@ -13,7 +13,7 @@ Actualización del 28 de diciembre de 2026, con la 1.3.0 como referencia. El est
 | Que el límite sea el procesador del ordenador | Hecho: el de la Tank-G no frena nada, y el motor aprovecha mejor el del PC |
 | App para Mac, también para los antiguos | Hecho en la 1.2.0, para macOS 10.13 y posteriores. Probada en el 15 y en el 26; falta oírla con una tarjeta de verdad |
 | Plugin para cualquier DAW | Hecho en la 1.3.0: VST3 en Windows y Mac, Audio Unit en Mac. AAX (Pro Tools) no: Avid exige su firma |
-| Una pedalera de verdad como tarjeta de sonido y botonera | Lo siguiente |
+| Una pedalera de verdad como tarjeta de sonido y botonera | Hecho en la 1.4.0 y probado con pedaleras simuladas. Falta una de verdad |
 | Compararlo con una pedalera real | Sin hacer. Haría falta grabar la misma señal por las dos |
 
 ## Evidencia que no debe perderse
@@ -86,17 +86,28 @@ Actualización del 28 de diciembre de 2026, con la 1.3.0 como referencia. El est
 - **Algún DAW crea una segunda ventana sólo para preguntar su tamaño.** No puede vaciar la que está abierta.
 - **Dos plugins del mismo proceso en el Mac comparten las clases de Objective-C.** Las del plugin llevan su versión en el nombre, para que una vieja no conteste por una nueva.
 
+### Una pedalera de verdad como tarjeta
+
+- **Elegirla como tarjeta es el modo.** No hay botón aparte: `take_pedal` la prepara antes de abrirla y `give_back` la deja como estaba al cerrarla, siempre en el hilo del sonido (`src/app/real.rs`).
+- **Primero se apunta en el disco cómo dejarla, y después se le cambia algo** (`back`, en `ajustes.json`). Tras un corte puede seguir como interfaz o haberse apagado y vuelto a encender: cada cosa se mira como esté entonces. No se le manda `GSAVE` ni `PSAVE` nunca.
+- **La Tank-G** da la guitarra tal como entra por el segundo canal del USB (`USBA dry 1`), y con el afinador puesto (`TUNER 1 1`) sólo sale lo que le llega del ordenador. Sin eso, los dos canales llevan lo que suena, también lo del ordenador.
+- **La Cube Baby** no conoce esas órdenes. Se le apagan los bloques uno a uno (`FXE`, y `AMP`), y como sus ajustes se guardan solos, devolverlos es imprescindible. No se sabe si su USB devuelve lo que toca el ordenador: por eso el ruido de prueba (`howls`, en `src/card.rs`).
+- **La consola de la Cube Baby es su puerto MIDI.** Cada línea va en un mensaje largo, con los bytes repartidos de siete en siete bits y una suma al final. En Windows ese puerto es para un solo programa.
+- **Los botones** envían un control cada uno (102 a 105), y bajan la patilla de ese botón en el chip emulado. Así, el firmware distingue por sí mismo un toque de una pulsación larga. Entre dos cambios pasan al menos 20 ms, o no los vería.
+- **En el Mac, Core MIDI le cuenta los aparatos nuevos al hilo que lo usó primero.** Si no es el de la ventana, el programa no se entera nunca de lo que se enchufe después. Por eso el cable espera a `window_listens`.
+
 ## Estructura
 
 ```mermaid
 flowchart TD
-  T["Tarjeta: ASIO o Core Audio, o el plugin en un DAW"] <--> Q["Dos colas sin bloqueos"]
+  T["Tarjeta: ASIO, Core Audio o una pedalera; o el plugin en un DAW"] <--> Q["Dos colas sin bloqueos"]
   Q <--> R["Las pedaleras, en serie o en paralelo"]
   R --- P["Cada una: UltraRig sin modificar en su chip emulado"]
   P --- B["Su banco"]
   V["Ventana: la página de la app"] --- E["Un editor oficial por pedalera"]
   E <--> S["Puerto serie emulado"]
   M["Controlador MIDI"] --> S
+  D["Botones de una pedalera de verdad"] --> P
   S <--> P
   G["GitHub del autor, o un archivo"] --> I["Instalar y actualizar"]
   I --> P
@@ -113,7 +124,9 @@ flowchart TD
 | `src/editor.rs`, `src/ui/editor.html`, `src/port.rs` | El editor oficial y el puerto serie que cree tener |
 | `src/packages.rs`, `src/releases.rs`, `src/net.rs`, `src/net.m` | Los paquetes oficiales: leerlos, saber cuáles hay, bajarlos |
 | `src/firmware.rs`, `src/image.rs`, `src/rig.rs` | El firmware, su imagen y la pedalera que lo ejecuta |
-| `src/rack.rs`, `src/live.rs`, `src/sound.rs`, `src/asio.rs`, `src/coreaudio.*`, `src/meter.rs` | Las pedaleras juntas, las colas y el retardo, la tarjeta y sus formatos |
+| `src/rack.rs`, `src/live.rs`, `src/sound.rs`, `src/meter.rs` | Las pedaleras juntas, las colas y el retardo, el hilo del sonido, los formatos |
+| `src/asio.rs`; `src/card.rs`, con `src/coreaudio.m` y `src/wasapi.c` | La tarjeta: por su controlador ASIO, o por el sistema (el Mac, y una pedalera en Windows) |
+| `src/app/real.rs`, `src/cable.c`, `src/cable.m` | Una pedalera de verdad: qué se le dice, y el cable en cada sistema |
 | `src/store.rs`, `src/keep.rs`, `src/migrate.rs`, `src/settings.rs` | La carpeta `datos`: versiones, bancos, pasarlos de una versión a otra, ajustes |
 | `src/guard.rs`, `src/system.rs` | Lo que podría cerrar el programa, y lo que se le pide al sistema |
 | `vendor/tank.patch` | Los cambios en fm1-emu, incluido el compilador para x86-64 |
@@ -133,6 +146,8 @@ La memoria, los bloques por preset, las capturas y el retardo interno son consta
 ## Lo que falta medir
 
 En el Acer, los Ajustes de la app muestran el cálculo, los cortes y el retardo, y `datos/registro.txt` guarda los de cada sesión. El retardo real de ida y vuelta se mide con un cable de la salida a la entrada.
+
+Con una pedalera de verdad elegida como tarjeta, `datos/registro.txt` guarda lo que contestó, lo que se le dijo y, si no se pudo tocar por ella, cuánto devolvía y cuántas muestras después. Con la Cube Baby es lo primero que hay que saber: si devuelve lo que toca el ordenador, haría falta restárselo (cancelación de eco) para usarla así.
 
 ## Referencias públicas
 

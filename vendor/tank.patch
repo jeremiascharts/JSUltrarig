@@ -8717,7 +8717,7 @@
      /// Set by the runner while cpu0 is inside an ISR (no skipping there).
      pub in_isr: bool,
      /// Set while core 1 loads (`Soc::core1_read32`): its polls never skip. Its run is paced by
-@@ -222,13 +234,26 @@
+@@ -222,16 +234,31 @@
      alnk_con1: u32,
      alnk_con3: u32,
      alnk_pend: u32,
@@ -8745,7 +8745,21 @@
      // SARADC
      adc_con: u32,
      pub adc_value: [u16; 16],
-@@ -384,6 +409,8 @@
++    /// The pins of each port (A to H) that something outside holds low: a pedal's footswitches.
++    pub pins_low: [u16; 8],
+     // interrupt controller
+     pub ilat: u32,
+     /// The CPU exception (interrupt 1) is pending: a guard tripped (`Soc::guard_trip`); taken
+@@ -332,6 +359,8 @@
+     Adc { ch: u8, value: u16 },
+     /// One MIDI byte into the MIDI IN jack (UART1); it arrives a byte time after the one before.
+     Midi { b: u8 },
++    /// Something outside holds pin `bit` of port `port` (0: A .. 7: H) low, or lets go of it.
++    Pin { port: u8, bit: u8, low: bool },
+     /// SMK-37: the next keys' velocity, as microseconds between their two contacts.
+     Vel { us: u32 },
+     /// FM-1: the next keys' velocity (1..127): how hard they land on their pills.
+@@ -384,6 +413,8 @@
              hz: CPU_HZ,
              cycle_ticks: 1,
              skip_idle: false,
@@ -8754,7 +8768,7 @@
              in_isr: false,
              core1_load: false,
              c1_cnt_at: u64::MAX,
-@@ -405,12 +432,18 @@
+@@ -405,14 +436,21 @@
              alnk_con1: 0,
              alnk_con3: 0,
              alnk_pend: 0,
@@ -8773,8 +8787,11 @@
 +            line_out: None,
              adc_con: 0,
              adc_value,
++            pins_low: [0; 8],
              ilat: 0,
-@@ -476,6 +509,8 @@
+             exc_pending: false,
+             icfg: [0; 32],
+@@ -476,6 +514,8 @@
  pub struct Due {
      /// A half buffer finished playing: (RAM address, words).
      pub audio_half: Option<(u32, u32)>,
@@ -8783,7 +8800,7 @@
      /// A UART byte the RX DMA wrote: (address, byte).
      pub uart_rx: Option<(u32, u8)>,
      /// A USB frame is due (the SoC runs the host's millisecond: usb.rs).
-@@ -549,9 +584,30 @@
+@@ -549,9 +589,30 @@
      }
  
      fn half_period(&self) -> u64 {
@@ -8815,7 +8832,7 @@
      fn enc_step(&self) -> u64 {
          // contacts move one quadrature state every 2 ms (SMK-37: 4 ms, the port's decoder takes a
          // state once it has held for two 1.6 ms scan frames)
-@@ -629,7 +685,16 @@
+@@ -629,7 +690,16 @@
          }
          if self.cycles >= self.alnk_next {
              let words = self.alnk_len.max(2);
@@ -8833,7 +8850,7 @@
              self.alnk_half ^= 1;
              // every channel CON1 sets up pends with the block: FM1 Open's driver takes its
              // interrupt from the receive channel 0 (pending bit 4), the stock one from transmit
-@@ -639,7 +704,7 @@
+@@ -639,7 +709,7 @@
                      self.alnk_pend |= 0x10 << ch;
                  }
              }
@@ -8842,7 +8859,7 @@
              self.alnk_next += self.half_period();
              self.audio_halves += 1;
          }
-@@ -703,6 +768,11 @@
+@@ -703,7 +773,13 @@
              spi1_wire: old.spi1_wire,
              audio: old.audio,
              audio_halves: old.audio_halves,
@@ -8852,9 +8869,22 @@
 +            line_halves: old.line_halves,
 +            line_out: old.line_out,
              adc_value: old.adc_value,
++            pins_low: old.pins_low,
              usb_next: old.usb_next,
              usb_period: old.usb_period,
-@@ -971,7 +1041,7 @@
+             uart,
+@@ -773,6 +849,10 @@
+                 if (ch as usize) < 16 {
+                     self.adc_value[ch as usize] = value.min(1023);
+                 }
++            }
++            Action::Pin { port, bit, low } => {
++                let pins = &mut self.pins_low[port as usize];
++                *pins = *pins & !(1 << bit) | u16::from(low) << bit;
+             }
+             Action::Midi { b } => {
+                 // a USB keyboard can send faster than the 31250-baud jack takes it: past a
+@@ -971,7 +1051,7 @@
              self.c1_cnt_reads = if self.cycles == self.c1_cnt_at { self.c1_cnt_reads + 1 } else { 0 };
              self.c1_cnt_at = self.cycles;
              self.core1_polls |= self.c1_cnt_reads >= 2;
@@ -8863,7 +8893,7 @@
              if self.cycles - self.last_cnt_read < 64 {
                  self.cnt_streak += 1;
              } else {
-@@ -1018,11 +1088,11 @@
+@@ -1018,11 +1098,11 @@
                  }
              }
              0x10908 => self.t5_prd,
@@ -8877,7 +8907,18 @@
              0x12e20 => self.alnk_len,
              // conversions are instant: done (bit 7) once started. Bit 4 reads as written
              // (Felucca's `|= 0x40` read-modify-write must keep it); the stock scan's "skip
-@@ -1131,7 +1201,7 @@
+@@ -1060,8 +1140,9 @@
+             0x12128 => self.uart.hrxcnt,
+             0x50004 if self.board == crate::Board::Smk37 => self.smk_pa_in(),
+             0x501c4 if self.board == crate::Board::Smk37 => self.smk_ph_in(),
+-            0x50004 => self.pa_in(),
++            0x50004 => self.pa_in() & !u32::from(self.pins_low[0]),
+             0x50044 => self.pb_in(),
++            0x501c4 => 0xffff & !u32::from(self.pins_low[7]),
+             _ => return None,
+         })
+     }
+@@ -1131,7 +1212,7 @@
              }
              0x12e00 => {
                  let was = self.alnk_con0 & 0x800;
@@ -8886,7 +8927,7 @@
                  if was == 0 && v & 0x800 != 0 {
                      self.alnk_half = 0;
                      self.alnk_next = self.cycles + self.half_period();
-@@ -1142,7 +1212,7 @@
+@@ -1142,7 +1223,7 @@
              0x12e04 => self.alnk_con1 = v & 0xffff,
              0x12e08 => self.alnk_pend &= !((v & 0xf) << 4), // bits 0-3 clear pendings 4-7
              0x12e0c => self.alnk_con3 = v & 0xff,
@@ -8895,7 +8936,7 @@
              0x12e20 => self.alnk_len = v & 0xffff,
              0x13100 => {
                  // bit 6 with bit 4 (enable) starts a conversion, which finishes at once; with
-@@ -1354,21 +1424,43 @@
+@@ -1354,19 +1435,41 @@
  
      // ---- key matrix -----------------------------------------------------
  
@@ -8927,8 +8968,8 @@
              self.next_due = 0;
 +            self.asleep = next < event;
          }
-     }
- 
++    }
++
 +    /// cpu0's next slice, of `cycles` at most, asleep since its last one ended (`asleep`): does it
 +    /// sleep on? Then the time has passed, no instruction run; else it goes on after its `idle`.
 +    pub fn sleep_on(&mut self, cycles: u64) -> bool {
@@ -8939,12 +8980,10 @@
 +        self.idle_cap = cycles;
 +        self.idle();
 +        self.cycles > from
-+    }
-+
+     }
+ 
      /// An SPI1 transfer of `bytes` started at BAUD `baud` (the clock 60 MHz / (baud + 1): ~12 MHz at 4
-     /// for the LCD, 6.67 MHz at 8 for the SMK-37's pad LEDs); with `irq` IRQ 16 at its end.
-     /// BAUD is the firmware's word, kept whole: a divider past 60 M clocks at 1 Hz, the slowest
-@@ -1961,10 +2053,17 @@
+@@ -1961,10 +2064,17 @@
          assert!(!p.any_pending() && p.tick());
          p.advance(0);
          assert!(p.any_pending() && p.pending_irq_for(0).is_none(), "the tick is pending (and not enabled)");
@@ -8964,15 +9003,13 @@
          // nor with nothing to wait for (no event at all), nor with the skip off
          let mut p = Periph { skip_idle: true, cycles: 1000, ..Periph::default() };
          p.idle();
-@@ -1974,6 +2073,30 @@
-         p.skip_idle = false;
-         p.idle();
+@@ -1976,7 +2086,31 @@
          assert_eq!((p.cycles, p.skipped), (1000, 0));
-+    }
-+
+     }
+ 
 +    /// An `idle` cut short by `idle_cap` sleeps on, slice by slice, to one cycle short of the
 +    /// event, or until an interrupt core 0 takes is pending.
-+    #[test]
+     #[test]
 +    fn a_capped_idle_sleeps_on() {
 +        let tick = || {
 +            let mut p = Periph { skip_idle: true, cycles: 1000, idle_cap: 10_000, ..Periph::default() };
@@ -8992,10 +9029,13 @@
 +        p.t5_pending = true;
 +        assert!(!p.sleep_on(10_000) && !p.asleep);
 +        assert_eq!(p.cycles, 10_999);
-     }
- 
-     #[test]
-@@ -2032,7 +2155,33 @@
++    }
++
++    #[test]
+     fn timer5_alnk_and_the_os_tick_at_100_mhz() {
+         // their periods are whole cycles of the CPU clock, rounded down, and add up from there.
+         // At 240 MHz every one is exact (40 cycles a TIMER5 count, 5440 a frame); at 100 MHz
+@@ -2032,7 +2166,33 @@
          assert_eq!(Periph::audio_frames_at(p.cycles, p.hz), 100 * 64);
      }
  

@@ -38,6 +38,8 @@ mod install;
 mod pedals;
 #[path = "app/plugin.rs"]
 mod plugin;
+#[path = "app/real.rs"]
+mod real;
 use pedals::{Held, On, Pedal};
 
 const FOLDER: &str = "datos";
@@ -72,6 +74,8 @@ const RESTS: Duration = Duration::from_secs(10 * 60);
 /// New versions are looked for this often, and not as soon as the program starts.
 const LOOKED: u64 = 20 * 3600;
 const SETTLES: Duration = Duration::from_secs(10);
+/// What a card may take to end, with a pedal to be left as it was.
+const LAST: Duration = Duration::from_secs(4);
 /// Notes kept for a page that hasn't come yet.
 const NOTES: usize = 6;
 
@@ -129,6 +133,9 @@ struct State {
     /// Why the last installation wasn't done.
     error: String,
     cards: Vec<String>,
+    /// The one of them that is a real pedal, and what it is like while it is played through.
+    pedal: Option<String>,
+    real: real::Is,
     now: Now,
     /// What the card with that name is like.
     has: Option<(String, Has)>,
@@ -169,6 +176,10 @@ struct Shown {
 }
 
 impl State {
+    /// What is played through is a real pedal.
+    fn through_pedal(&self) -> bool {
+        self.pedal.as_ref() == Some(&self.settings.sound.card)
+    }
     fn number(&mut self) -> usize {
         self.numbers += 1;
         self.numbers
@@ -184,9 +195,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The card to begin with, before anybody chooses one.
-fn likely(cards: &[String]) -> Option<&String> {
-    let all = || cards.iter().filter(|c| *c != sound::OWN);
+/// The card to begin with, before anybody chooses one. (Not a pedal: it stops being one for that.)
+fn likely<'a>(cards: &'a [String], pedal: Option<&String>) -> Option<&'a String> {
+    let all = || cards.iter().filter(|c| *c != sound::OWN && Some(*c) != pedal);
     all().find(|c| c.to_lowercase().contains("m-audio")).or(all().next())
 }
 
@@ -194,6 +205,12 @@ fn likely(cards: &[String]) -> Option<&String> {
 fn guitar(card: &str) -> usize {
     let name: String = card.chars().filter(char::is_ascii_alphanumeric).collect();
     usize::from(name.to_lowercase().contains("air1924"))
+}
+
+/// Its name without the number that Windows puts before it in each other USB port: «2- UltraRig Audio».
+fn plain(card: &str) -> &str {
+    let rest = card.trim_start_matches(|c: char| c.is_ascii_digit());
+    rest.strip_prefix("- ").filter(|_| rest.len() < card.len()).unwrap_or(card)
 }
 
 /// A card as it is first tried.
@@ -256,6 +273,8 @@ impl App {
                 job: None,
                 error: String::new(),
                 cards: Vec::new(),
+                pedal: None,
+                real: real::Is::default(),
                 now: Now::Off,
                 has: None,
                 figures: Shown::default(),
@@ -363,15 +382,19 @@ impl App {
     // ---- The sound card
 
     fn look_for_cards(&self, s: &mut State) {
-        let cards = asio::list();
+        let (cards, pedal) = (asio::list(), asio::pedal());
         if !s.settings.chosen && s.settings.sound.card.is_empty() {
-            if let Some(card) = likely(&cards) {
+            if let Some(card) = likely(&cards, pedal.as_ref()) {
                 s.settings.sound = first(card);
                 self.choice.fetch_add(1, Release);
             }
         }
-        if s.cards != cards {
-            s.cards = cards;
+        let card = &mut s.settings.sound.card;
+        if let Some(is) = pedal.as_ref().filter(|p| !cards.contains(card) && plain(p) == plain(card)) {
+            card.clone_from(is);
+        }
+        if s.cards != cards || s.pedal != pedal {
+            (s.cards, s.pedal) = (cards, pedal);
             self.tell(s);
         }
     }
@@ -459,9 +482,11 @@ impl App {
 
     // ---- MIDI
 
-    /// The input that was chosen, by its name.
+    /// The input that was chosen, by its name. (Not a pedal's while it is played through: `real` has it.)
     pub fn midi_name(&self) -> String {
-        self.lock().settings.midi.clone()
+        let s = self.lock();
+        let its = s.through_pedal() && real::is_its(&s.settings.midi);
+        if its { String::new() } else { s.settings.midi.clone() }
     }
 
     /// The inputs there are, and what is wrong with the one that was chosen.
@@ -565,6 +590,12 @@ impl App {
         });
         let has = s.has.as_ref().filter(|(card, _)| *card == choice.card).map(|(_, h)| h.clone());
         let has = has.unwrap_or_else(|| Has::guess(choice));
+        let of_pedal = if s.pedal.is_some() && !s.through_pedal() {
+            "Hay una pedalera conectada. Elígela como tarjeta para usarla de interfaz y botonera."
+        } else {
+            &s.real.text
+        };
+        let midis = s.midis.iter().filter(|m| !(s.through_pedal() && real::is_its(m)));
         let (state, text) = match &s.now {
             Now::Off if self.line.is_some() => (
                 "off",
@@ -610,6 +641,8 @@ impl App {
             "sound": {
                 "cards": s.cards,
                 "card": choice.card,
+                "pedal": s.pedal,
+                "of_pedal": of_pedal,
                 "inputs": has.inputs,
                 "outputs": has.outputs,
                 "input": choice.input,
@@ -617,7 +650,7 @@ impl App {
                 "buffer": choice.buffer,
                 "gain": set.gain,
                 "volume": set.volume,
-                "midis": s.midis,
+                "midis": midis.collect::<Vec<_>>(),
                 "midi": set.midi,
                 "state": state,
                 "text": text,
@@ -651,6 +684,7 @@ impl App {
         // since when the card plays and nothing comes in, and through what; looks in a row with the
         // computer at its limit
         let (mut mute, mut through, mut tight) = (None, Choice::default(), 0);
+        let mut tried = false;
         while !self.over.load(Relaxed) {
             std::thread::sleep(TICK);
             LINK.notes().lines().for_each(|n| self.note(n));
@@ -666,7 +700,7 @@ impl App {
             let f = LINK.figures();
             let now = if on {
                 let load = (100. * load).round() as usize;
-                Shown { delay: f.delay, card: f.card, load, gaps: f.gaps }
+                Shown { delay: f.delay, card: f.card + s.real.delay, load, gaps: f.gaps }
             } else {
                 Shown::default()
             };
@@ -675,6 +709,9 @@ impl App {
                 self.tell(&mut s);
             }
             let choice = s.settings.sound.clone();
+            // (it was unplugged while it was an interface, and it is back when something else is one)
+            let through_pedal = s.through_pedal();
+            let left = s.pedal.is_some() && !through_pedal;
             let still = s.unsaved.is_some_and(|t| t.elapsed() >= STILL);
             let looks = s.settings.check
                 && s.firmware.is_some()
@@ -691,6 +728,10 @@ impl App {
             if on && f.frames > WORKS {
                 self.guard.over(CARD);
             }
+            if left && !tried && !real::at_work() {
+                self.give_back();
+            }
+            tried = left;
             if still {
                 self.save();
             }
@@ -711,7 +752,11 @@ impl App {
                 (true, Some((_, was, false))) if *was != heard => mute = Some((Instant::now(), heard, true)),
                 (true, Some((t, _, false))) if t.elapsed() > MUTE => {
                     mute = Some((Instant::now(), heard, true));
-                    self.note(&nothing_comes_in(&choice));
+                    self.note(&if through_pedal {
+                        "No llega tu guitarra desde la pedalera. Comprueba su cable y su volumen.".into()
+                    } else {
+                        nothing_comes_in(&choice)
+                    });
                 }
                 _ => {}
             }
@@ -760,8 +805,11 @@ impl App {
         // (a driver that doesn't answer isn't waited for)
         let sound = lock(&self.sound).take();
         let began = Instant::now();
-        while sound.as_ref().is_some_and(|t| !t.is_finished()) && began.elapsed() < Duration::from_secs(2) {
+        while sound.as_ref().is_some_and(|t| !t.is_finished()) && began.elapsed() < LAST {
             std::thread::sleep(Duration::from_millis(5));
+        }
+        if sound.is_none_or(|t| t.is_finished()) {
+            self.give_back(); // (a pedal that couldn't be played through is given back too)
         }
         self.save(); // (what this session with the card has taught)
         self.guard.end();
@@ -810,18 +858,25 @@ impl Owner for App {
         s.now = now;
         App::tell(self, &mut s);
     }
-    fn may_open(&self, choice: &Choice) -> Result<(), String> {
-        if self.guard.begin(CARD, &choice.card) {
-            return Ok(());
+    fn may_open(&self, choice: &mut Choice) -> Result<(), String> {
+        if !self.guard.begin(CARD, &choice.card) {
+            return Err(format!(
+                "La última vez, la app se cerró sin que «{}» llegara a sonar, así que ahora no la ha abierto. \
+                 Pulsa «Volver a intentar», o elige otra tarjeta.",
+                choice.card
+            ));
         }
-        Err(format!(
-            "La última vez, la app se cerró sin que «{}» llegara a sonar, así que ahora no la ha abierto. \
-             Pulsa «Volver a intentar», o elige otra tarjeta.",
-            choice.card
-        ))
+        if asio::pedal().as_ref() == Some(&choice.card) {
+            choice.input = self.take_pedal().inspect_err(|_| self.guard.over(CARD))?;
+            let mut s = self.lock();
+            s.settings.sound.input = choice.input;
+            self.keep(&mut s);
+        }
+        Ok(())
     }
     fn played(&self, choice: &Choice) {
         self.guard.over(CARD);
+        self.give_back();
         let figures = LINK.figures();
         // (of a card that didn't open there are none: they would be those of the silence meanwhile)
         if figures.frames == 0 || !matches!(self.lock().now, Now::On(_)) {
@@ -844,9 +899,10 @@ mod tests {
     #[test]
     fn the_likely_card_and_where_the_guitar_goes_in_it() {
         let cards = ["ASIO4ALL v2", "M-Audio AIR 192 4 ASIO"].map(String::from);
-        assert_eq!(likely(&cards), Some(&cards[1]));
-        assert_eq!(likely(&cards[..1]), Some(&cards[0]));
-        assert_eq!(likely(&[]), None);
+        assert_eq!(likely(&cards, None), Some(&cards[1]));
+        assert_eq!(likely(&cards[..1], None), Some(&cards[0]));
+        assert_eq!(likely(&cards[..1], Some(&cards[0])), None);
+        assert_eq!(["2- UltraRig Audio", "UltraRig Audio", "- X", "7"].map(plain), ["UltraRig Audio", "UltraRig Audio", "- X", "7"]);
         for name in ["M-Audio AIR 192|4 ASIO", "M-Audio AIR 192 4", "AIR 192-4 Vocal Studio Pro"] {
             assert_eq!(guitar(name), 1, "{name}");
         }

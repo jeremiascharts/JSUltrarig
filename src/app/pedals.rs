@@ -31,6 +31,9 @@ pub struct On {
 
 impl Drop for On {
     fn drop(&mut self) {
+        if let Some((hold, at)) = self.hold.as_ref().zip(self.rig.place()) {
+            hold.left_at(at);
+        }
         self.rig.keep(true);
         if self.keeper.finish().is_ok() {
             return;
@@ -76,6 +79,16 @@ impl Held {
 /// Until this goes. (Never with the state locked: it needs it.)
 struct Hold(&'static App, usize);
 impl Hold {
+    /// Where the pedal that has the bank was when it went off. (Its editor only asks while it is in sight, and a
+    /// footswitch may have moved it since.)
+    fn left_at(&self, at: At) {
+        let mut s = self.0.lock();
+        let Some(bank) = s.held.iter().find(|h| h.number == self.1).map(|h| h.bank.clone()) else { return };
+        if let Some(p) = s.pedals.iter_mut().find(|p| p.bank == bank && p.is == Is::On && p.at != at) {
+            p.at = at;
+            self.0.keep(&mut s);
+        }
+    }
     /// What a pedal that has gone couldn't write, until it is written, or the app is closed. (It takes
     /// all of this, not a part: the bank is free when it ends, and no sooner.)
     fn write_later(self, keeper: &Keeper) {

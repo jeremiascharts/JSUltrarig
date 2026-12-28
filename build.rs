@@ -1,7 +1,9 @@
 use std::{path::PathBuf, process::Command};
 
 fn main() {
-    for file in ["src/window.c", "src/app.rc", "src/app.manifest", "src/app.ico", "vendor/webview2/WebView2.h"] {
+    let files = ["src/window.c", "src/wasapi.c", "src/cable.c"];
+    let others = ["src/app.rc", "src/app.manifest", "src/app.ico", "vendor/webview2/WebView2.h"];
+    for file in files.into_iter().chain(others) {
         println!("cargo:rerun-if-changed={file}");
     }
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
@@ -10,23 +12,23 @@ fn main() {
         _ => return,
     }
     cc::Build::new()
-        .file("src/window.c")
+        .files(files)
         .include("vendor/webview2")
         .flag_if_supported("/utf-8")
         .compile("window");
-    for lib in ["user32", "gdi32", "winmm", "shell32", "ole32", "advapi32", "dwmapi"] {
+    for lib in ["user32", "gdi32", "winmm", "shell32", "ole32", "advapi32", "dwmapi", "cfgmgr32"] {
         println!("cargo:rustc-link-lib={lib}");
     }
     resources();
 }
 
 fn mac() {
-    let files = ["src/window.m", "src/page.m", "src/coreaudio.m", "src/net.m"];
+    let files = ["src/window.m", "src/page.m", "src/coreaudio.m", "src/net.m", "src/cable.m"];
     for file in files.into_iter().chain(["src/page.h"]) {
         println!("cargo:rerun-if-changed={file}");
     }
     cc::Build::new().files(files).flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("mac");
-    for name in ["Cocoa", "WebKit", "CoreAudio", "CoreMIDI", "AVFoundation"] {
+    for name in ["Cocoa", "WebKit", "CoreAudio", "CoreMIDI", "AVFoundation", "IOKit"] {
         println!("cargo:rustc-link-lib=framework={name}");
     }
 }

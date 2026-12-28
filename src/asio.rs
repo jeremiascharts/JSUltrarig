@@ -138,6 +138,12 @@ pub fn list() -> Vec<String> {
     Metadata::enumerate().unwrap_or_default().iter().map(name).collect()
 }
 
+/// (The stand-ins for Windows have none.)
+#[cfg(simulated)]
+pub fn pedal() -> Option<String> {
+    None
+}
+
 /// Shows the settings that the card's driver has of its own.
 pub fn panel() {
     PANEL.store(true, Release);

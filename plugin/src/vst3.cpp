@@ -33,6 +33,7 @@ struct Effect final : Made, Component, Processor, Controller {
     Engine *engine = engine_new();
     Sight *sight = nullptr;
     Handler *handler = nullptr;
+    struct Window *shown = nullptr; // the one in which it is seen
     Setup how = {REALTIME, FLOATS, 1024, 48000};
     uint64_t speakers[2] = {STEREO, STEREO};
 
@@ -132,8 +133,7 @@ struct Effect final : Made, Component, Processor, Controller {
                 all = (uint8_t *)more;
             }
             came = 0;
-            if (from->read(all + n, 65536, &came) != OK || came < 0)
-                came = 0;
+            from->read(all + n, 65536, &came); // (some say that it went wrong when it was the last of it)
         }
         int well = engine_set_state(engine, all, n);
         free(all);
@@ -194,9 +194,11 @@ struct Effect final : Made, Component, Processor, Controller {
     {
         if (d.sample != FLOATS)
             return NO;
-        if (d.frames <= 0 || d.outputCount < 1 || !d.outputs || !d.outputs->pages)
+        // (one that is switched off is there, with nothing in it)
+        auto on = [](int32_t n, auto *bus) { return n > 0 && bus && bus->channels > 0 && bus->pages && bus->pages[0]; };
+        if (d.frames <= 0 || !on(d.outputCount, d.outputs))
             return OK;
-        bool plays = d.inputCount > 0 && d.inputs && d.inputs->pages;
+        bool plays = on(d.inputCount, d.inputs);
         engine_process(engine, how.rate, how.most, d.mode == OFFLINE, plays ? d.inputs->pages : nullptr,
                        plays ? d.inputs->channels : 0, d.outputs->pages, d.outputs->channels, d.frames);
         d.outputs->silent = 0;
@@ -233,7 +235,6 @@ struct Window final : Made, View, Scale {
     Frame *frame = nullptr;
     float scale = 1;
     Rect at = {0, 0, WIDE, HIGH};
-    bool here = false; // (some make one only to ask its size, with another open)
 
     Window(Effect *of) : effect(of) { effect->retain(); }
     ~Window()
@@ -277,15 +278,17 @@ struct Window final : Made, View, Scale {
     {
         if (!effect->sight || !parent || supports(kind) != OK)
             return NO;
-        here = true;
+        effect->shown = this;
         sight_put(effect->sight, parent, at.right - at.left, at.bottom - at.top);
         return OK;
     }
     Result removed() override
     {
-        if (here && effect->sight)
+        // (some make one only to ask its size, or the next one before this one goes)
+        if (effect->shown == this && effect->sight)
             sight_put(effect->sight, nullptr, 0, 0);
-        here = false;
+        if (effect->shown == this)
+            effect->shown = nullptr;
         return OK;
     }
     Result onWheel(float) override { return NO; }
@@ -299,7 +302,7 @@ struct Window final : Made, View, Scale {
     Result onSize(Rect *now) override
     {
         at = *now;
-        if (here && effect->sight)
+        if (effect->shown == this && effect->sight)
             sight_size(effect->sight, at.right - at.left, at.bottom - at.top);
         return OK;
     }
