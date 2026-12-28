@@ -2,6 +2,8 @@
 
 **UltraRig en el ordenador, sin pedalera.** Una app portable para Windows que hace de Tank-G V2 virtual. La primera vez se le instala el UltraRig oficial, como a una pedalera. Desde entonces se abre directamente en su editor, con la guitarra entrando y saliendo por una tarjeta de sonido ASIO.
 
+**[Descargar la app para Windows](https://github.com/jeremiascharts/JSUltrarig/releases/latest)**
+
 Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de UltraRig**: cada uno lo descarga de su autor desde la app, o lo instala desde los paquetes oficiales.
 
 ## Estado
@@ -20,7 +22,7 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 
 ## Usarla
 
-Hace falta Windows 10 u 11 de 64 bits y una tarjeta de sonido con su controlador ASIO. Este repositorio sólo lleva el código: la carpeta de la app se crea como dice [Compilar y probar](#compilar-y-probar). No se instala: se copia esa carpeta y se abre `JS UltraRig.exe`. [LEEME.txt](LEEME.txt) explica los primeros pasos y qué hacer si algo no va bien. El programa no lleva firma digital: si Windows 11 tiene activado el Control inteligente de aplicaciones, no lo deja abrir.
+Hace falta Windows 10 u 11 de 64 bits y una tarjeta de sonido con su controlador ASIO. La app está en la [página de descargas](https://github.com/jeremiascharts/JSUltrarig/releases/latest), en un ZIP. También se puede hacer desde el código, como dice [Compilar y probar](#compilar-y-probar). No se instala: se extrae el ZIP entero y se abre `JS UltraRig.exe`. [LEEME.txt](LEEME.txt) explica los primeros pasos y qué hacer si algo no va bien. El programa no lleva firma digital: si Windows 11 tiene activado el Control inteligente de aplicaciones, no lo deja abrir.
 
 En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedalera, con sus bancos, cómo se conectan, la entrada, la salida y el retardo total. Todo lo demás es el editor de UltraRig.
 
