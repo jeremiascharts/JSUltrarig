@@ -77,6 +77,13 @@ Ajustes puedes volver a la anterior, con sus bancos como los dejaste.
 Actualiza siempre desde ahí, no desde la página del editor: esa actualiza pedaleras de verdad.
 
 
+SI YA TIENES LA 1.0.0
+
+Cierra la app. Extrae el ZIP nuevo y copia lo que hay en su carpeta encima de la tuya, aceptando
+reemplazar los archivos. La carpeta «datos» no viene en el ZIP, así que tus bancos, tus ajustes y
+UltraRig se quedan como están.
+
+
 SI VIENES DE LA VERSIÓN 0.7.0
 
 Ciérrala antes de abrir ésta: si está abierta, la que aparece es ella.

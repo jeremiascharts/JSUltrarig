@@ -1,15 +1,19 @@
 # Especificación de continuación de JS UltraRig
 
-Actualización del 28 de diciembre de 2026, con la 1.0.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
+Actualización del 28 de diciembre de 2026, con la 1.1.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
 
 ## Dónde está el proyecto
 
 | Objetivo | Estado |
 |---|---|
 | Reproducir el funcionamiento de la Tank-G con UltraRig en un ordenador | Hecho, con la alpha 15 y la 14.1 |
-| Tocar en directo en el Acer | Hecho: la 1.0.0 va bien allí, según quien la usa. Faltan sus medidas |
+| Tocar en directo en el Acer | Hecho con la 1.0.0, que se corta de vez en cuando con cadenas cargadas. La 1.1.0 es entre 1,4 y 1,7 veces más rápida; falta oírla allí |
 | Una app portable que se abre en el editor, y a la que se le instala y se le actualiza UltraRig | Hecho en la 1.0.0, en uso en el Acer |
 | Ir más allá de la memoria de la Tank-G | Hecho hasta donde deja la licencia: varias pedaleras y bancos sin límite |
+| Que el límite sea el procesador del ordenador | Hecho: el de la Tank-G no frena nada, y el motor aprovecha mejor el del PC |
+| App para Mac, también para los antiguos | Lo siguiente |
+| Plugin para cualquier DAW | Después |
+| Una pedalera de verdad como tarjeta de sonido y botonera | Después |
 | Compararlo con una pedalera real | Sin hacer. Haría falta grabar la misma señal por las dos |
 
 ## Evidencia que no debe perderse
@@ -32,6 +36,8 @@ Actualización del 28 de diciembre de 2026, con la 1.0.0 como referencia. El est
 - **Una prueba de sonido tiene que alimentar la pedalera como lo hace una sesión:** encendido natural, órdenes, `go_live` y bloques de 64 muestras. De otra forma, los dos núcleos se reparten el trabajo en otros momentos y la huella cambia sin que haya ningún fallo.
 - **Un nivel correcto no demuestra que el audio lo sea.** Con uno de cada dos bloques en silencio, los picos y los contadores del firmware parecían normales. Hay que comparar la señal muestra a muestra.
 - **Quien lee un indicador puede estar lejos de quien lo escribe.** El código compilado sólo guarda los indicadores (acarreo, cero…) que alguien lee después, y `flags_read_later` busca a ese lector hasta 32 instrucciones más allá: por los saltos, por las partes de un `if` que se saltan y en la vuelta siguiente de un `rep`. Con 8 bastaba para otros firmwares. UltraRig, al apagar o encender un bloque que está sonando, resta números de 64 bits en dos mitades separadas por hasta 14 instrucciones, y `reverb2`, `drip` y `halllite` sonaban distinto en cuanto ese código se compilaba. **Una prueba de sonido tiene que apagar y encender bloques, no sólo dejarlos puestos.**
+- **Lo que más pesa es que el código compilado quepa en la caché del procesador.** Una cadena cargada son unos 6.000 trozos, y 10 MB de código. Poner aparte lo que casi nunca se ejecuta, sin cambiar una sola operación, ahorró entre un cuarto y un tercio del tiempo en un PC de verdad. **Rosetta no lo nota:** la velocidad en x86-64 se juzga en un PC.
+- **Lo siguiente, si hiciera falta más:** el 55 % del tiempo está en ocho trozos, la multiplicación de la captura. Se puede hacer de cuatro en cuatro con SSSE3 y volver al código de ahora si un acumulador se acerca al límite. Con la captura de prueba nunca lo hace.
 - **Un fallo dentro del hardware emulado no puede atravesar el código compilado.** Espera en `Ctx::panic` y sigue al salir de él. Así cae una pedalera y no el programa.
 
 ### La página del editor

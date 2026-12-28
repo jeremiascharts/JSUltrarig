@@ -1,21 +1,23 @@
-JS UltraRig 1.0.0 | 28 de diciembre de 2026
+JS UltraRig 1.1.0 | 28 de diciembre de 2026
 Medido en un Mac (Apple M3), en ARM64 y en x86-64 (Rosetta), con los archivos oficiales de UltraRig
-alpha 15 y 14.1. Lo de Windows, con un PC simulado: su tarjeta ASIO, su ventana y su red. En un
-Windows de verdad va bien, según quien la usa, pero no hay medidas (al final). No se ha comparado
-con una Tank-G real.
+alpha 15 y 14.1. La velocidad, también en cuatro PC de los que presta GitHub. Lo de la tarjeta ASIO, la
+ventana y la red, con un PC simulado y la 1.0.0: la 1.1.0 sólo cambia el motor. En el Acer no hay
+medidas (al final). No se ha comparado con una Tank-G real.
 
 ========================================================================
 Pruebas automáticas · ARM64 y x86-64
 
-Motor (fm1-core, fm1-isa, fm1-soc)                332 en ARM64, 334 en x86-64
+Motor (fm1-core, fm1-isa, fm1-soc)                333 en ARM64, 335 en x86-64
 App                                               89
 App con el firmware de verdad                     6 con la alpha 15 y 4 con la 14.1
 App entera, usada como la usa su página           12
 Programas al azar, compilados contra el
-  intérprete, en x86-64                           unos 186.000
+  intérprete, en x86-64                           unos 186.000 en la 1.0.0 y 48.000 en la 1.1.0
 
-De los programas al azar, uno dio un resultado distinto: escribe encima de su propio código, en la
-memoria, mientras lo ejecuta. No se ha aclarado si el fallo es del motor o del banco de pruebas.
+En la 1.0.0 uno dio un resultado distinto: escribe encima de su propio código, en la memoria, mientras
+lo ejecuta. No se ha aclarado si el fallo es del motor o del banco de pruebas. En la 1.1.0, otro: salta
+de fuera a la mitad de un «if», y después lee un acarreo que no se guardó. Es un límite conocido del
+motor, también en la 1.0.0, y un compilador no escribe saltos así.
 
 ========================================================================
 Sonido · la huella es la misma en ARM64, en x86-64 y con el intérprete
@@ -27,19 +29,44 @@ Alpha 15, los 62 tipos de bloque y 3 presets      65 de 65 iguales
 ========================================================================
 Cálculo por cadena · segundos por segundo de audio, una pedalera
 
-                                                  ARM64     x86-64 (Rosetta)
-Alpha 15, paso directo                            0,02      0,03
-Alpha 15, preset vacío                            0,08      0,16
-Alpha 15, una captura                             0,14      0,25
-Alpha 15, captura, retardo y reverb               0,16      0,29
+En el Mac (la media de 4 s)                       ARM64             x86-64 (Rosetta)
+                                                  1.0.0   1.1.0     1.0.0   1.1.0
+Alpha 15, paso directo                            0,02    0,02      0,03    0,03
+Alpha 15, preset vacío                            0,08    0,03      0,16    0,06
+Alpha 15, una captura                             0,14    0,11      0,25    0,19
+Alpha 15, captura, retardo y reverb               0,16    0,13      0,29    0,24
 Alpha 15, boost, captura, caja, coro, retardo
-  y reverb                                        0,16      0,28
-Alpha 15, pitch, captura, EQ, retardo y reverb    0,17      0,31
-Alpha 15, el preset más pesado de un banco lleno  0,18      0,32
-Alpha 14.1, una captura                           0,15      0,22
+  y reverb                                        0,16    0,13      0,28    0,23
+Alpha 15, pitch, captura, EQ, retardo y reverb    0,17    0,14      0,31    0,26
+Alpha 15, el preset más pesado de un banco lleno  0,18    0,16      0,32    0,28
+Alpha 14.1, una captura                           0,15    0,15      0,22    0,22
 
-La media de 4 s. En ARM64 ningún bloque pasó de 0,7 veces su tiempo. En Rosetta el peor llega a 1,5:
-lo cubre la reserva.
+En los PC de GitHub, con la alpha 15 (la media de 3 s, y el bloque que sólo supera uno de cada cien)
+                                                  1.0.0          1.1.0
+AMD EPYC 9V74, Linux
+  vacío                                           0,17           0,05
+  boost, captura, caja, coro, retardo y reverb    0,38           0,22
+  pitch, captura, EQ, retardo y reverb            0,39 (0,64)    0,23 (0,33)
+AMD EPYC 7763, Linux
+  vacío                                           0,23 (0,47)    0,08 (0,18)
+  boost, captura, caja, coro, retardo y reverb    0,48 (0,78)    0,30 (0,45)
+  pitch, captura, EQ, retardo y reverb            0,50 (0,81)    0,31 (0,44)
+Intel Xeon 8370C a 2,8 GHz, Windows
+  vacío                                           0,22 (0,67)    0,09 (0,24)
+  boost, captura, caja, coro, retardo y reverb    0,48 (0,91)    0,32 (0,56)
+  pitch, captura, EQ, retardo y reverb            0,51 (1,05)    0,35 (0,65)
+AMD EPYC 9V45, Windows, la media de 5 veces
+  captura, y a medias se pone una reverb          0,19 (0,36)    0,13 (0,26)
+
+El sonido es el mismo, muestra a muestra, en los dos sistemas y con los dos motores.
+
+Si el segundo PC fuera 2,2 veces más lento, el sonido de las dos cadenas cargadas llegaría hasta 147 y
+266 ms tarde con la 1.0.0, y 2 ms con la 1.1.0, que la reserva cubre. El Acer, por lo que tardaba la
+0.5.0, es unas 2,2 veces más lento que el primero, y ése es más rápido que el segundo.
+
+Al poner un bloque nuevo mientras suena, el motor lo compila: dos bloques de 64 muestras tardan ahí
+entre 2 y 3 veces su tiempo, en las dos versiones. En una pasada en el Xeon uno tardó 87 ms. En cinco
+más, en el último PC, no volvió a pasar: lo más probable es que fuera de aquella máquina, compartida con otros.
 
 ========================================================================
 Audio en directo · PC simulado, 48 kHz, alpha 15
@@ -118,7 +145,9 @@ Lo que se sabe del Acer (procesador Intel, unos 8 GB, Windows 11)
 
 - 0.5.0, con la 14.1: unos 3,7 s de cálculo por segundo de audio. No llegaba.
 - 0.7.0, con la 14.1 y su captura: suena bien, según quien la usa. No se ha medido.
-- 1.0.0 (28 de diciembre de 2026): va bien, según quien la usa. No se ha medido.
+- 1.0.0 (28 de diciembre de 2026): va bien, según quien la usa, pero con cadenas más complejas se
+  corta de vez en cuando. No se ha medido.
+- 1.1.0: sin probar allí todavía.
 - Una pedalera con la alpha 15 y una captura cuesta un 11 % menos que aquélla con la 14.1. Las cadenas
   más cargadas que se han probado, entre un 25 % menos y un 10 % más. Son instrucciones del
   procesador, contadas en el Mac.

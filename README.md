@@ -14,8 +14,8 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 | Editor oficial | Funciona, con la página de su autor sin cambios |
 | Actualizar UltraRig | La app avisa de cada versión, la descarga, la prueba y pasa los bancos. Se puede volver a la anterior |
 | Varias pedaleras a la vez, y bancos sin límite | Funcionan |
-| Sonido en directo por ASIO | La 1.0.0 va bien en un Acer con procesador Intel y Windows 11, según quien lo usa |
-| La ventana de la 1.0.0 | Probada en un Windows simulado, y en uso en ese Acer |
+| Sonido en directo por ASIO | En uso en un Acer con procesador Intel y Windows 11. Con la 1.0.0, las cadenas más cargadas se cortaban allí de vez en cuando. La 1.1.0 calcula lo mismo con menos trabajo ([Velocidad](#velocidad)), y falta oírla en él |
+| La ventana | Probada en un Windows simulado, y en uso en ese Acer |
 | Botones, perillas, pantalla, luces, Bluetooth y batería de la pedalera | No existen aquí. Se usa el editor |
 
 **Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo.
@@ -28,7 +28,9 @@ En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedale
 
 La app guarda lo suyo en la carpeta `datos`, a su lado. Sólo usa internet para buscar y descargar UltraRig, desde el GitHub de su autor, y comprueba el SHA-256 que GitHub publica de cada archivo.
 
-## Más allá de la memoria de la pedalera
+## Más allá de la pedalera
+
+**El procesador de la Tank-G no es un límite aquí.** Con diez bloques pesados en la cadena, el firmware dice que usa el 14 % del suyo. El límite lo pone el ordenador, y los Ajustes de la app dicen cuánto se usa.
 
 Los topes de memoria son constantes del firmware de UltraRig, y su licencia no permite modificarlo. La app no los toca: enciende más pedaleras y guarda más memorias.
 
@@ -62,23 +64,26 @@ El retardo de las colas no cambia mientras se toca. Un bloque que llega tarde su
 
 ## En qué se diferencia de una Tank-G
 
-- **Le sobra procesador.** El emulador no imita las esperas de la memoria del chip, así que el medidor del editor marca menos que en la pedalera. Un preset hecho aquí puede ser demasiado pesado para una de verdad.
+- **Le sobra procesador.** El emulador no imita las esperas de la memoria del chip, así que el medidor del editor marca menos que en la pedalera. No dice nada del ordenador: eso está en los Ajustes de la app. Un preset hecho aquí puede ser demasiado pesado para una de verdad.
 - **La salida es la de auriculares**, en estéreo si el preset lo es. Las salidas de línea de la pedalera son mono.
 - **Los controles físicos están quietos**, con el volumen general al máximo. El volumen es el de la barra.
 
 ## Velocidad
 
-Segundos de cálculo por segundo de audio, en un Apple M3:
+Segundos de cálculo por segundo de audio, con una pedalera y la alpha 15. Con más de 1 no da tiempo:
 
-| Cadena | ARM64 | x86-64 (Rosetta) |
-|---|---|---|
-| Alpha 15, preset vacío | 0,08 | 0,16 |
-| Alpha 15, una captura | 0,14 | 0,25 |
-| Alpha 15, captura, retardo y reverb | 0,16 | 0,29 |
-| Alpha 15, el preset más pesado del banco de prueba | 0,18 | 0,32 |
-| Alpha 14.1, una captura | 0,15 | 0,22 |
+| Cadena | PC con Windows, 1.0.0 | PC con Windows, 1.1.0 | Mac M3, 1.1.0 |
+|---|---|---|---|
+| Preset vacío | 0,22 | 0,09 | 0,03 |
+| Boost, captura, caja, coro, retardo y reverb | 0,48 | 0,32 | 0,13 |
+| Pitch, captura, EQ, retardo y reverb | 0,51 | 0,35 | 0,14 |
 
-La 0.5.0 tardaba 0,62 y 1,4 con la captura de la 14.1, y en el Acer unos 3,7. Con esa misma proporción, un preset de la alpha 15 con captura tardaría allí entre 0,65 y 0,85. Es una estimación: en el Acer va bien, pero no se ha medido.
+El PC es de los que presta GitHub para probar código, con un Xeon a 2,8 GHz. En los cuatro que han tocado, la 1.1.0 es entre 1,4 y 1,7 veces más rápida que la 1.0.0 con una cadena cargada, y suena igual muestra a muestra. En el Acer no se ha medido: por lo que tardaba allí la 0.5.0, las cadenas más cargadas pasarían de 0,85 a 0,5.
+
+Lo que ha cambiado en el motor:
+
+- **Las esperas contadas se saltan.** El núcleo 1 de la pedalera pasa el rato contando vueltas hasta que le llega trabajo. El emulador ve cuántas serán iguales y las da por hechas.
+- **El código que se usa va junto.** El compilador pone aparte lo que casi nunca se ejecuta (llamadas, salidas, errores), así que la caché del procesador se llena de lo que suena.
 
 ## Cómo funciona
 
@@ -136,7 +141,7 @@ python3 tests/app.py target/release/js-ultrarig-virtual PAQUETES
 ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig::
 ```
 
-Pasan las 332 pruebas del motor (334 en x86-64), las 89 de la app, las 12 de la app entera y las 10 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
+Pasan las 333 pruebas del motor (335 en x86-64), las 89 de la app, las 12 de la app entera y las 10 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
 
 ### Paquetes verificados
 
