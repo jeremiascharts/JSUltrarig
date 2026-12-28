@@ -72,6 +72,7 @@ def notice(folder, *paths):
         files[f"licencias/{folder}/{path.name}"] = path.read_bytes()
 
 
+notice(NAME, root / "LICENSE.md")
 notice("fm1-emu", root / "vendor/LICENSE")
 notice("WebView2", *(root / "vendor/webview2" / n for n in ("LICENSE.txt", "NOTICE.txt")))
 for package in meta["packages"]:

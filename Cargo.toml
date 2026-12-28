@@ -9,6 +9,7 @@ license="MIT"
 name="js-ultrarig-virtual"
 version="1.0.0"
 edition="2021"
+license="PolyForm-Noncommercial-1.0.0"
 [dependencies]
 fm1-soc={path="vendor/fm1-soc"}
 fm1-core={path="vendor/fm1-core"}

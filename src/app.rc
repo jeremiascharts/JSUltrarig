@@ -18,7 +18,7 @@ BEGIN
             VALUE "FileDescription", "JS UltraRig"
             VALUE "FileVersion", VERSION_TEXT
             VALUE "InternalName", "js-ultrarig"
-            VALUE "LegalCopyright", "Licencia MIT. Incluye el emulador fm1-emu (MIT)."
+            VALUE "LegalCopyright", "Licencia PolyForm Noncommercial 1.0.0: sin uso comercial. Incluye el emulador fm1-emu (MIT)."
             VALUE "OriginalFilename", "JS UltraRig.exe"
             VALUE "ProductName", "JS UltraRig"
             VALUE "ProductVersion", VERSION_TEXT

@@ -161,8 +161,9 @@ Cada arreglo tiene su prueba.
 
 ## Licencias
 
+- **El código de este proyecto**, incluidos los cambios al emulador de `vendor/tank.patch`, tiene la licencia [PolyForm Noncommercial 1.0.0](LICENSE.md): se puede usar, cambiar y compartir, pero no con fines comerciales.
 - **UltraRig**, su firmware y su editor, es de Manuel Aguirre, con licencia [PolyForm Strict 1.0.0](https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md) y [avisos propios](https://github.com/manuaguirre9/ultrarig/blob/main/NOTICE.md). Permite el uso personal no comercial. No permite modificarlo ni hacer obras basadas en él, y sólo se pueden compartir gratis copias exactas de sus paquetes oficiales, junto con su `LICENSE.md` y su `NOTICE.md`. Este repositorio no contiene nada de UltraRig, y la app se comparte sin la carpeta `datos`.
-- **fm1-emu** es de Joakim Eriksson, licencia MIT, en `vendor/LICENSE`. `vendor/tank.patch` son cambios sobre ese código, con la misma licencia.
+- **fm1-emu** es de Joakim Eriksson, licencia MIT, en `vendor/LICENSE`.
 - **WebView2** es de Microsoft: `vendor/webview2` lleva su cabecera, su biblioteca y su licencia.
 
 No subas los `.bin`, `.fwsc`, `.apk`, `.flash`, `.banco` ni los paquetes: `.gitignore` ya los excluye.

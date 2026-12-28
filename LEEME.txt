@@ -110,14 +110,15 @@ LA CARPETA
 
   JS UltraRig.exe        el programa
   WebView2Loader.dll     una pieza de Microsoft para mostrar la ventana. Tiene que estar ahí
-  licencias              las de los programas que usa
+  licencias              la de la app y las de los programas que usa
   datos                  aparece al instalar UltraRig: tus bancos, tus ajustes y UltraRig
 
 Para llevarte todo a otro ordenador, copia la carpeta entera. Para una copia de seguridad, basta
 con «datos». Los bancos que quitas van a «datos\papelera», no se borran.
 
 Si le das la app a alguien, dásela sin «datos»: UltraRig es de su autor, Manuel Aguirre, que lo
-publica gratis para uso personal y no comercial. Cada uno se lo instala.
+publica gratis para uso personal y no comercial. Cada uno se lo instala. La app se puede usar,
+cambiar y compartir, pero no con fines comerciales: lo dice «licencias\JS UltraRig».
 
 La app sólo usa internet para buscar y descargar UltraRig. La página del editor es la de su
 autor, sin cambios: su botón «Enviar reporte» le escribe a él. No le cuentes ahí los fallos de
