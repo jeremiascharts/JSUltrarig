@@ -1,4 +1,4 @@
-"""Build the portable app: a folder ready to be opened, and its ZIP.
+"""Build the portable app, with its plugin for DAWs in it: a folder ready to be opened, and its ZIP.
 
     python3 package.py [FOLDER]         for Windows
     python3 package.py mac [FOLDER]     for a Mac, on a Mac: both processors in one app
@@ -27,6 +27,7 @@ NAME = "JS UltraRig"
 # Microsoft's, as it is in the package Microsoft.Web.WebView2 1.0.4443.33
 LOADER = "dd047a017443d2464760e48a135908e95a87d4b2a08e12e2b60ce54d94596044"
 OLDEST = "10.13"
+MAKER = "io.github.jeremiascharts.jsultrarig"
 
 root = Path(__file__).resolve().parent
 args = sys.argv[1:]
@@ -64,52 +65,87 @@ def said(*command):
     return subprocess.check_output(command, cwd=root, text=True).strip()
 
 
+PACKAGES = ["js-ultrarig-virtual", "js-ultrarig-plugin"]
 for t in targets:
-    subprocess.run(["cargo", "build", "--release", "--locked", "--target", t], cwd=root, check=True, env=env)
+    build = ["cargo", "build", "--release", "--locked", "--target", t, *(a for p in PACKAGES for a in ("-p", p))]
+    subprocess.run(build, cwd=root, check=True, env=env)
 meta = json.loads(
     said("cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target)
 )
-programs = [
-    Path(meta["target_directory"]) / t / "release" / f"js-ultrarig-virtual{'' if MAC else '.exe'}" for t in targets
-]
-version = next(p["version"] for p in meta["packages"] if p["name"] == "js-ultrarig-virtual")
-if any(str(Path.home()).encode() in p.read_bytes() for p in programs):
+built = [Path(meta["target_directory"]) / t / "release" for t in targets]
+programs = [b / f"js-ultrarig-virtual{'' if MAC else '.exe'}" for b in built]
+modules = [b / ("libjs_ultrarig_plugin.dylib" if MAC else "js_ultrarig_plugin.dll") for b in built]
+version, *others = {p["version"] for p in meta["packages"] if p["name"] in PACKAGES}
+if others:
+    raise RuntimeError("The app and its plugin aren't of the same version")
+if any(str(Path.home()).encode() in p.read_bytes() for p in programs + modules):
     raise RuntimeError("The program names a folder of this computer")
 
 
+def make(app, kind, main, about, *others):
+    """A bundle as a Mac wants it. Its signature is nobody's: without one Apple silicon runs nothing."""
+    inside = app / "Contents"
+    (inside / "MacOS").mkdir(parents=True, exist_ok=True)
+    for name, parts in ((NAME, main), *others):
+        subprocess.run(["lipo", "-create", *parts, "-output", inside / "MacOS" / name], check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", inside / "MacOS" / name], check=True)
+    about = {
+        "CFBundleIdentifier": MAKER,
+        "CFBundleName": NAME,
+        "CFBundleExecutable": NAME,
+        "CFBundlePackageType": kind,
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "CFBundleDevelopmentRegion": "es",
+        "LSMinimumSystemVersion": OLDEST,
+        **about,
+    }
+    (inside / "Info.plist").write_bytes(plistlib.dumps(about))
+    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
+
+
+# How a Mac knows an Audio Unit without opening it. (A DAW in a sandbox asks for what it needs to be told.)
+AUDIO_UNIT = {
+    "name": f"{NAME}: {NAME}",
+    "description": NAME,
+    "factoryFunction": "JSUltraRigAU",
+    "type": "aufx",
+    "subtype": "jsur",
+    "manufacturer": "JSVR",
+    "version": int.from_bytes(bytes(map(int, version.split("."))), "big"),
+    "resourceUsage": {
+        "network.client": True,
+        "network.server": True,
+        "temporary-exception.files.all.read-write": True,
+    },
+}
+
+
 def bundle():
-    """The app as a Mac wants it. Its signature is nobody's: without one Apple silicon runs nothing."""
+    """The app, with the plugin's two bundles inside."""
     ico = (root / "src/app.ico").read_bytes()
     size, at = struct.unpack_from("<II", ico, 6 + 16 * (struct.unpack_from("<H", ico, 4)[0] - 1) + 8)
     picture = ico[at : at + size]  # (the last one: a PNG of 256)
     with tempfile.TemporaryDirectory() as folder:
         app = Path(folder) / f"{NAME}.app"
         inside = app / "Contents"
-        for name in ("MacOS", "Resources"):
-            (inside / name).mkdir(parents=True)
-        subprocess.run(["lipo", "-create", *programs, "-output", inside / "MacOS" / NAME], check=True)
+        (inside / "Resources").mkdir(parents=True)
+        for end, more in (("vst3", {}), ("component", {"AudioComponents": [AUDIO_UNIT]})):
+            more["CFBundleIdentifier"] = f"{MAKER}.{end}"
+            make(inside / "PlugIns" / f"{NAME}.{end}", "BNDL", modules, more, ("js-ultrarig", programs))
         (inside / "Resources/app.icns").write_bytes(
             b"icns" + struct.pack(">I4sI", size + 16, b"ic08", size + 8) + picture
         )
         about = {
-            "CFBundleIdentifier": "io.github.jeremiascharts.jsultrarig",
-            "CFBundleName": NAME,
-            "CFBundleExecutable": NAME,
             "CFBundleIconFile": "app",
-            "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": version,
-            "CFBundleVersion": version,
-            "CFBundleDevelopmentRegion": "es",
             "CFBundleLocalizations": ["es"],
             "LSApplicationCategoryType": "public.app-category.music",
-            "LSMinimumSystemVersion": OLDEST,
             "NSHighResolutionCapable": True,
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
             "NSMicrophoneUsageDescription": "Para oír tu guitarra por la entrada de la tarjeta de sonido.",
         }
-        (inside / "Info.plist").write_bytes(plistlib.dumps(about))
-        subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
-        subprocess.run(["codesign", "--verify", "--strict", app], check=True)
+        make(app, "APPL", programs, about)
         return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(app.rglob("*")) if p.is_file()}
 
 
@@ -117,8 +153,12 @@ if MAC:
     files = bundle()
     files["LEEME.txt"] = "\ufeff".encode() + (root / "LEEME-MAC.txt").read_bytes()
 else:
+    plugin = f"plugin/{NAME}.vst3/Contents/x86_64-win"
     files = {
         f"{NAME}.exe": programs[0].read_bytes(),
+        f"{plugin}/{NAME}.vst3": modules[0].read_bytes(),
+        f"{plugin}/js-ultrarig.exe": programs[0].read_bytes(),
+        f"{plugin}/WebView2Loader.dll": (root / "vendor/webview2/WebView2Loader.dll").read_bytes(),
         "WebView2Loader.dll": (root / "vendor/webview2/WebView2Loader.dll").read_bytes(),
         # (for the oldest Notepad too)
         "LEEME.txt": "\ufeff".encode() + (root / "LEEME.txt").read_bytes().replace(b"\n", b"\r\n"),

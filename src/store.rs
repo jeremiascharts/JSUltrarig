@@ -25,6 +25,8 @@ pub const FIRST: &str = "Principal";
 
 pub struct Store {
     root: PathBuf,
+    /// Where UltraRig is: here, but for a project of a DAW, which has only the banks. Its is the app's.
+    app: PathBuf,
 }
 
 /// For sorting: `Banco 2` goes before `Banco 10`, and alpha9.1 before alpha15.
@@ -89,9 +91,33 @@ impl Store {
             format!("No se puede escribir en {}: {e}. Mueve la carpeta de JS UltraRig a otro sitio, \
                      por ejemplo al Escritorio.", root.display())
         })?;
-        let store = Self { root };
+        let store = Self::app(root);
         store.tidy();
         Ok(store)
+    }
+
+    /// The app's, to look at: it may be open and changing it.
+    pub fn app(root: PathBuf) -> Self {
+        Self { app: root.clone(), root }
+    }
+
+    /// A project's, that has its own banks in `root`.
+    pub fn project(root: PathBuf, app: PathBuf) -> Self {
+        Self { root, app }
+    }
+
+    /// The banks of the app that the project doesn't have, for it to have them all.
+    pub fn borrow(&self, version: &str) -> Result<(), String> {
+        let app = Self::app(self.app.clone());
+        std::fs::create_dir_all(self.banks_folder(version)).map_err(failed("crear la carpeta"))?;
+        for bank in app.banks(version) {
+            let to = self.bank(version, &bank);
+            if !to.exists() {
+                let file = keep::insist(|| std::fs::read(app.bank(version, &bank)));
+                file.and_then(|f| std::fs::write(to, f)).map_err(failed("copiar un banco de la app"))?;
+            }
+        }
+        Ok(())
     }
 
     /// Puts in order what an installation left when it was cut short.
@@ -132,14 +158,14 @@ impl Store {
 
     /// The versions installed, the newest first.
     pub fn versions(&self) -> Vec<String> {
-        let mut all = inside(&self.root);
-        all.retain(|n| !n.ends_with(HALF) && !n.ends_with(OLD) && self.root.join(n).join(FILES).is_dir());
+        let mut all = inside(&self.app);
+        all.retain(|n| !n.ends_with(HALF) && !n.ends_with(OLD) && self.files(n).is_dir());
         all.reverse();
         all
     }
 
     fn files(&self, version: &str) -> PathBuf {
-        self.root.join(version).join(FILES)
+        self.app.join(version).join(FILES)
     }
 
     /// Its program for the pedal, read and checked.

@@ -1,6 +1,6 @@
 # Especificación de continuación de JS UltraRig
 
-Actualización del 28 de diciembre de 2026, con la 1.2.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
+Actualización del 28 de diciembre de 2026, con la 1.3.0 como referencia. El estado de cada función está en [README.md](README.md) y las medidas en [RESULTADOS.txt](RESULTADOS.txt). El destino es un Acer con procesador Intel, unos 8 GB, Windows 11 x64 y una M-Audio AIR 192 (variante por confirmar). La prioridad es la fidelidad al UltraRig auténtico; después, el equilibrio entre estabilidad y retardo.
 
 ## Dónde está el proyecto
 
@@ -12,8 +12,8 @@ Actualización del 28 de diciembre de 2026, con la 1.2.0 como referencia. El est
 | Ir más allá de la memoria de la Tank-G | Hecho hasta donde deja la licencia: varias pedaleras y bancos sin límite |
 | Que el límite sea el procesador del ordenador | Hecho: el de la Tank-G no frena nada, y el motor aprovecha mejor el del PC |
 | App para Mac, también para los antiguos | Hecho en la 1.2.0, para macOS 10.13 y posteriores. Probada en el 15 y en el 26; falta oírla con una tarjeta de verdad |
-| Plugin para cualquier DAW | Lo siguiente |
-| Una pedalera de verdad como tarjeta de sonido y botonera | Después |
+| Plugin para cualquier DAW | Hecho en la 1.3.0: VST3 en Windows y Mac, Audio Unit en Mac. AAX (Pro Tools) no: Avid exige su firma |
+| Una pedalera de verdad como tarjeta de sonido y botonera | Lo siguiente |
 | Compararlo con una pedalera real | Sin hacer. Haría falta grabar la misma señal por las dos |
 
 ## Evidencia que no debe perderse
@@ -76,11 +76,21 @@ Actualización del 28 de diciembre de 2026, con la 1.2.0 como referencia. El est
 - **Sin permiso para el micrófono, macOS entrega silencio y no avisa.** Se pide antes de abrir la tarjeta.
 - **Un programa que ya se ejecutó no se puede escribir encima:** el sistema recuerda la firma anterior y lo mata. Hay que escribir otro archivo y cambiarle el nombre.
 
+### El plugin
+
+- **Las pedaleras van en otro programa.** El compilador al vuelo, el firmware y sus hilos no viven dentro del DAW: un fallo suyo no se lleva el proyecto, y en el Mac un DAW firmado no deja crear código nuevo en su memoria.
+- **Ese programa va dentro del propio plugin.** macOS abre las apps descargadas desde una carpeta que cambia cada vez, así que no vale apuntar a la app. Lo que sí se apunta es dónde está su carpeta `datos` (`carpeta.txt`).
+- **La latencia declarada tiene que ser la real,** muestra a muestra. Se prueba con un clic por segundo y bloques de todos los tamaños. El firmware pone o quita 64 muestras él solo, según lleve o no una captura y el rato que lleve encendido. Eso no se declara: cambiar la latencia a mitad de un proyecto corta el sonido en muchos DAW.
+- **Un DAW puede estar encerrado por macOS en una carpeta suya,** a la que llama «carpeta personal». El programa del plugin busca la de la persona.
+- **La identidad del plugin no puede cambiar nunca:** los proyectos lo buscan por ella (`5EB1A7C4…` en VST3; `aufx jsur JSVR` en Audio Unit).
+- **Algún DAW crea una segunda ventana sólo para preguntar su tamaño.** No puede vaciar la que está abierta.
+- **Dos plugins del mismo proceso en el Mac comparten las clases de Objective-C.** Las del plugin llevan su versión en el nombre, para que una vieja no conteste por una nueva.
+
 ## Estructura
 
 ```mermaid
 flowchart TD
-  T["Tarjeta: ASIO o Core Audio"] <--> Q["Dos colas sin bloqueos"]
+  T["Tarjeta: ASIO o Core Audio, o el plugin en un DAW"] <--> Q["Dos colas sin bloqueos"]
   Q <--> R["Las pedaleras, en serie o en paralelo"]
   R --- P["Cada una: UltraRig sin modificar en su chip emulado"]
   P --- B["Su banco"]
@@ -96,7 +106,10 @@ flowchart TD
 |---|---|
 | `src/app.rs`, `src/app/pedals.rs`, `src/app/install.rs` | La app sin su ventana: qué hay encendido, los bancos, instalar y cambiar de versión |
 | `src/site.rs`, `src/ui/app.*`, `src/http.rs` | La página de la app y el servidor local, sólo para este ordenador |
-| `src/window.c`, `src/window.m`, `src/window.rs` | La ventana: la de Windows, la del Mac y lo que comparten |
+| `src/window.c`, `src/window.m`, `src/page.m`, `src/window.rs` | La ventana: la de Windows, la del Mac y lo que comparten |
+| `plugin/src/lib.rs`, `plugin/src/rate.rs` | El plugin por dentro: el programa que lanza, los bloques que van y vuelven, la frecuencia |
+| `plugin/src/vst3.*`, `plugin/src/au.m`, `plugin/src/view.*` | Lo que ve el DAW: VST3, Audio Unit y la ventana en cada sistema |
+| `src/app/daw.rs`, `src/app/plugin.rs` | La app dentro de un DAW, con lo que guarda el proyecto; e instalar el plugin |
 | `src/editor.rs`, `src/ui/editor.html`, `src/port.rs` | El editor oficial y el puerto serie que cree tener |
 | `src/packages.rs`, `src/releases.rs`, `src/net.rs`, `src/net.m` | Los paquetes oficiales: leerlos, saber cuáles hay, bajarlos |
 | `src/firmware.rs`, `src/image.rs`, `src/rig.rs` | El firmware, su imagen y la pedalera que lo ejecuta |

@@ -44,7 +44,7 @@ struct Site {
 
 /// One request, and its answer.
 pub struct Talk<'a> {
-    socket: &'a mut TcpStream,
+    pub socket: &'a mut TcpStream,
     /// What has come and isn't read, and how much of the request's body is still to read.
     held: &'a mut Vec<u8>,
     left: usize,

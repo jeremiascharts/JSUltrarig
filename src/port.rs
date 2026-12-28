@@ -9,6 +9,8 @@ use std::{
 
 /// Bytes kept each way for a side that isn't listening. More than any reply or upload.
 const MOST: usize = 1 << 20;
+/// What is looked at of a line of its console.
+const LINE: usize = 1 << 10;
 
 /// What the computer tells the pedal.
 #[derive(Debug, Clone, PartialEq)]
@@ -42,6 +44,20 @@ struct State {
     given: VecDeque<u8>,
     gave: usize,
     came: usize,
+    /// The line of its console that isn't whole yet, and where the pedal is, as the last one said.
+    line: Vec<u8>,
+    at: Option<At>,
+}
+
+/// Its preset and its scene, from 0. Below that, none.
+pub type At = [i32; 2];
+
+/// Where the pedal is, if this is the line of its console that says it. Its editor asks for it several times a
+/// second.
+fn place(line: &[u8]) -> Option<At> {
+    let line = std::str::from_utf8(line).ok()?.strip_prefix("LVL ")?;
+    let number = |name| line.split_whitespace().find_map(|w| w.strip_prefix(name)?.parse().ok());
+    Some([number("p=")?, number("s=")?])
 }
 
 pub struct Port {
@@ -63,6 +79,8 @@ impl Port {
                 given: VecDeque::new(),
                 gave: 0,
                 came: 0,
+                line: Vec::new(),
+                at: None,
             }),
             news: Condvar::new(),
         }
@@ -83,7 +101,14 @@ impl Port {
         s.to.clear();
         s.waiting = 0;
         s.from.clear();
+        s.line.clear();
+        s.at = None;
         self.news.notify_all();
+    }
+
+    /// Where the pedal is, once its editor has asked for it.
+    pub fn at(&self) -> Option<At> {
+        self.lock().at
     }
 
     /// The pedal wasn't switched off after all. For whoever had let go of it: as if it had been
@@ -257,6 +282,15 @@ impl Port {
         s.waiting = 0;
         let had = s.from.len();
         pedal.said(&mut s.from);
+        let State { from, line, at, .. } = &mut *s;
+        for b in &from[had..] {
+            if *b == b'\n' {
+                *at = place(line).or(*at);
+                line.clear();
+            } else if line.len() < LINE {
+                line.push(*b);
+            }
+        }
         if s.user == 0 || s.from.len() > MOST {
             // (more than is kept: whoever is cut can't go on from before it)
             s.gave += s.from.len();
@@ -301,6 +335,23 @@ mod tests {
         assert_eq!(all(&[0xb0, 7, 1, 0xc0, 2, 0xf8]), [vec![0xb0, 7, 1], vec![0xc0, 2], vec![0xf8]]);
         assert_eq!(all(&[0xf0, 0x7e, 1, 0xf8, 2, 0xf7, 0x80, 1, 2]), [vec![0xf8], vec![0x80, 1, 2]]);
         assert_eq!(all(&[1, 2, 0xf7, 0xfe, 0x90, 60]), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn where_it_is_goes_by_among_the_rest() {
+        let (port, mut pedal) = (Port::new(), Echo::default());
+        port.plug(true);
+        let user = port.open().unwrap();
+        let mut says = |what: &[u8]| {
+            port.send(user, None, what);
+            port.exchange(&mut pedal);
+            port.at()
+        };
+        assert_eq!(says(b"PONG p=9 s=9\nLVL in=-3 cp=7 s=2 a=1 p"), None);
+        assert_eq!(says(b"=12 tu=0\r\nLVL "), Some([12, 2]));
+        assert_eq!(says(b"x\nLVL s=-1 p=-1\n"), Some([-1, -1]));
+        port.plug(true);
+        assert_eq!(port.at(), None);
     }
 
     /// Repeats what it is told, while its console is open.

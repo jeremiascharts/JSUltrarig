@@ -62,6 +62,35 @@ El firmware de UltraRig trae sus propios topes: por pedalera, 32 presets, 15 cap
   «Retraso» a las otras.
 
 
+DENTRO DE TU DAW
+
+La app trae un plugin VST3: el mismo UltraRig, como un efecto más de Cubase, Reaper, Live, FL Studio o
+cualquier otro DAW de 64 bits que los use.
+
+1. En la app, Ajustes, «Plugin para tu DAW», «Instalar el plugin». Windows pide permiso, porque la
+   carpeta de los plugins es suya. UltraRig tiene que estar ya instalado: el plugin usa el de la app.
+2. Cierra la app: muchas tarjetas sólo dejan que las use un programa.
+3. Abre tu DAW y pon «JS UltraRig» en la pista de la guitarra. Si no sale, haz que vuelva a buscar
+   los plugins (en Live, además, tienen que estar activados los VST3 en sus preferencias).
+
+- La primera vez trae los bancos y los ajustes de la app. Desde ahí son del proyecto y se guardan con
+  él: lo que cambies en el DAW no toca los de la app, ni al revés. Guarda el preset en el editor antes
+  de guardar el proyecto: lo que esté sin guardar no va con él.
+- El retardo se lo dice al DAW, que lo descuenta al grabar y al mezclar. Tocando sí se nota: baja el
+  búfer del DAW a 128 o a 64. Mejor con el proyecto a 48 kHz, que es a lo que trabaja UltraRig: a
+  otra frecuencia, el plugin la convierte.
+- Lo que descuenta es exacto con un preset que lleve captura. Sin ella, UltraRig llega 1,3 ms antes; y
+  en los primeros 17 segundos, 1,3 ms después.
+- Cada plugin es una pedalera entera, y ocupa un núcleo del procesador. Si tienes varias pistas,
+  congela las que no estés tocando.
+- El proyecto se abre en otro ordenador si allí están la app, con UltraRig, y el plugin.
+- No se automatiza ni recibe MIDI del DAW.
+
+Cuando actualices la app, vuelve a Ajustes y pulsa «Actualizar el plugin». Para instalarlo a mano,
+copia «plugin\JS UltraRig.vst3» a «C:\Program Files\Common Files\VST3».
+Para quitarlo, bórralo de ahí.
+
+
 PEDALERA O TECLADO MIDI
 
 Elígelo en Ajustes, «Controlador MIDI». Los cambios de programa 0 a 31 cargan los presets 1A a
@@ -117,6 +146,7 @@ LA CARPETA
 
   JS UltraRig.exe        el programa
   WebView2Loader.dll     una pieza de Microsoft para mostrar la ventana. Tiene que estar ahí
+  plugin                 el de tu DAW, para «Instalar el plugin»
   licencias              la de la app y las de los programas que usa
   datos                  aparece al instalar UltraRig: tus bancos, tus ajustes y UltraRig
 

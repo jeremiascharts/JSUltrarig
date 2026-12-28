@@ -1,15 +1,16 @@
-JS UltraRig 1.2.0 | 28 de diciembre de 2026
+JS UltraRig 1.3.0 | 28 de diciembre de 2026
 Medido en un Mac (Apple M3), en ARM64 y en x86-64 (Rosetta), con los archivos oficiales de UltraRig
 alpha 15 y 14.1. La velocidad, también en cuatro PC de los que presta GitHub. La app para Mac, además, en
-dos Mac de GitHub. Lo de la tarjeta ASIO y la ventana de Windows, con un PC simulado y la 1.0.0: la 1.1.0
-sólo cambia el motor, y la 1.2.0 añade el Mac. En el Acer no hay medidas (al final). No se ha comparado
-con una Tank-G real.
+dos Mac de GitHub, y el plugin en un Mac y un Windows suyos. Lo de la tarjeta ASIO y la ventana de Windows,
+con un PC simulado y la 1.0.0: la 1.1.0 sólo cambia el motor, la 1.2.0 añade el Mac, y la 1.3.0, el plugin.
+En el Acer no hay medidas (al final). No se ha comparado con una Tank-G real.
 
 ========================================================================
 Pruebas automáticas · ARM64 y x86-64
 
 Motor (fm1-core, fm1-isa, fm1-soc)                333 en ARM64, 335 en x86-64
-App                                               90
+App                                               94
+Plugin                                            2
 App con el firmware de verdad                     6 con la alpha 15 y 4 con la 14.1
 App entera, usada como la usa su página           12
 Programas al azar, compilados contra el
@@ -108,6 +109,41 @@ Intel, con la de 16 y tras tres cortes, 896, y la app dice 896: se había dado m
 En el Intel, que es una máquina compartida, hubo 22 cortes (181 ms) en 79 s. Allí el sistema tarda a
 veces más de 2,7 ms en despertar a un programa que no calcula nada. Falta un Mac Intel de verdad.
 En los Mac de GitHub no hay otros sistemas: de macOS 10.13 a 14 no se ha probado nada.
+
+========================================================================
+El plugin
+
+                             Apple M3        Apple M2 Pro virtual   AMD EPYC 7763 virtual
+                             macOS 26.6      macOS 15.8 (GitHub)    Windows Server 2025 (GitHub)
+Lo instala el botón          sí              sí                     sí
+pluginval, nivel 10          sin probar      VST3 y Audio Unit      VST3
+auval -strict                sí              sí                     no existe
+Ventana, cerrar y reabrir    sí              sí                     sí
+Un proyecto guardado vuelve  sí              sí                     sí, también uno del Mac
+Exportar con REAPER 7.86,
+  muestras de desfase        0               sin probar             0
+
+Retardo que declara, en muestras, y el que mide un clic: el mismo, y una menos a 96 kHz.
+48 kHz: 320 con búferes de 64, 384 con los de 128 y 512 desde 256. 44,1 kHz, con 512: 581. 96 kHz, con
+1024: 896. Pasados 17 s, al primer silencio, UltraRig acorta el suyo 64 muestras (1,3 ms). Desde ahí un
+preset con captura llega cuando dice, y uno sin ella, 64 antes; hasta entonces, 64 después y justo.
+Un proyecto de REAPER a 48 kHz hecho en el Mac se exporta en Windows con las mismas muestras,
+una por una.
+
+En directo a 48 kHz, 7 s con cada búfer: cuánto de cada bloque se tarda, y los que llegan tarde.
+
+Búfer                        64                     128                    256
+Apple M3, preset vacío       7 %    0 de 5.761      7 %    0 de 2.877      7 %    0 de 1.444
+M2 Pro, preset vacío         12 %   4 de 5.720      12 %   3 de 2.865      6 %    0 de 1.434
+M2 Pro, cadena pesada        12 %   8 de 5.534      21 %   7 de 2.768      8 %    0 de 1.378
+EPYC 7763, preset vacío      18 %   21 de 5.193     19 %   7 de 2.603      44 %   88 de 1.299
+  en otra, un rato después   8 %    1 de 5.212      15 %   1 de 2.996      13 %   0 de 1.497
+EPYC 7763, cadena pesada     81 %   393 de 3.430    70 %   294 de 2.092    65 %   111 de 1.099
+  la misma, justo después    13 %   26 de 4.692     36 %   28 de 2.595     34 %   17 de 1.304
+
+La cadena pesada es una captura con cuatro efectos. Las máquinas de GitHub son compartidas (la de Windows,
+con dos hilos), y se nota: lo mismo tarda allí de una vez a otra hasta seis veces más.
+No se ha probado en Live, Cubase, Logic ni GarageBand.
 
 ========================================================================
 Cuando el ordenador no llega · con las colas de verdad y un motor de mentira

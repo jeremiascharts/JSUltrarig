@@ -19,6 +19,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    net::TcpStream,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::*},
@@ -29,10 +30,14 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[path = "app/daw.rs"]
+pub mod daw;
 #[path = "app/install.rs"]
 mod install;
 #[path = "app/pedals.rs"]
 mod pedals;
+#[path = "app/plugin.rs"]
+mod plugin;
 use pedals::{Held, On, Pedal};
 
 const FOLDER: &str = "datos";
@@ -74,6 +79,8 @@ pub struct App {
     /// Where the program is.
     folder: PathBuf,
     store: Store,
+    /// It plays in a project of a DAW and not through a sound card: what its sound comes by is left here.
+    line: Option<Mutex<Option<TcpStream>>>,
     guard: Guard,
     /// In the addresses of its pages.
     key: String,
@@ -127,6 +134,8 @@ struct State {
     has: Option<(String, Has)>,
     figures: Shown,
     midis: Vec<String>,
+    /// How the plugin for DAWs is in this computer (`plugin`).
+    plugin: Option<&'static str>,
     /// When something was last plugged in or out with the card thought to be well.
     plugged: Option<Instant>,
     /// What there is to tell whoever is in front: whether it went wrong, and the text.
@@ -164,6 +173,11 @@ impl State {
         self.numbers += 1;
         self.numbers
     }
+    /// Frames through all the pedals.
+    fn delay(&self) -> usize {
+        let set = &self.settings;
+        rack::delay(set.side, self.pedals.len(), set.versions.get(&set.version).map_or(0, |k| k.delay))
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -199,7 +213,10 @@ fn seconds() -> u64 {
 impl App {
     /// Everything at work, with what it was left with. `folder`: where the program is.
     pub fn start(folder: &Path) -> Result<&'static Self, String> {
-        let store = Store::new(folder.join(FOLDER))?;
+        Self::begin(folder, Store::new(folder.join(FOLDER))?, None)
+    }
+
+    fn begin(folder: &Path, store: Store, line: Option<Mutex<Option<TcpStream>>>) -> Result<&'static Self, String> {
         // (if something else has the file for a moment, going on without it would write over it)
         let settings = Settings::read(&keep::insist(|| std::fs::read(store.file(SETTINGS))).unwrap_or_default());
         let most = system::threads().saturating_sub(1).clamp(1, MOST);
@@ -243,6 +260,7 @@ impl App {
                 has: None,
                 figures: Shown::default(),
                 midis: Vec::new(),
+                plugin: if line.is_none() { plugin::state() } else { None },
                 plugged: None,
                 notes: Vec::new(),
                 page: 0,
@@ -250,6 +268,7 @@ impl App {
                 settings,
             }),
             store,
+            line,
         }));
         // (what a thread that fails says: with a window and no console, nobody would hear it)
         let usual = std::panic::take_hook();
@@ -261,7 +280,9 @@ impl App {
             let mut s = app.lock();
             LINK.set_gain(s.settings.gain as f32);
             LINK.set_volume(s.settings.volume as f32);
-            app.look_for_cards(&mut s);
+            if app.line.is_none() {
+                app.look_for_cards(&mut s);
+            }
             let _ = app.orders.send(Order::Side(s.settings.side));
         }
         let thread = |name: &str| std::thread::Builder::new().name(name.into()).stack_size(8 << 20);
@@ -273,12 +294,19 @@ impl App {
         });
         *lock(&app.engine) = Some(engine.map_err(cant)?);
         *lock(&app.janitor) = Some(thread("pedaleras").spawn(move || app.janitor(news)).map_err(cant)?);
-        *lock(&app.sound) = Some(thread("tarjeta").spawn(|| crate::sound::run(app)).map_err(cant)?);
+        *lock(&app.sound) = Some(thread("tarjeta").spawn(|| app.play()).map_err(cant)?);
         thread("vigía").spawn(|| app.watch()).map_err(cant)?;
         app.log(&format!("JS UltraRig {}. {}", env!("CARGO_PKG_VERSION"), system::processor()));
         app.forget_uploads(); // (of a time that was cut short)
         app.first_pedals();
         Ok(app)
+    }
+
+    fn play(&self) {
+        match &self.line {
+            None => sound::run(self),
+            Some(line) => self.play_in(line),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -538,6 +566,10 @@ impl App {
         let has = s.has.as_ref().filter(|(card, _)| *card == choice.card).map(|(_, h)| h.clone());
         let has = has.unwrap_or_else(|| Has::guess(choice));
         let (state, text) = match &s.now {
+            Now::Off if self.line.is_some() => (
+                "off",
+                "El proyecto está parado. Dale a reproducir, o activa la escucha de la pista.",
+            ),
             Now::Off if cfg!(windows) && s.cards.is_empty() => (
                 "off",
                 "Windows no tiene ningún controlador ASIO de 64 bits. Instala el de tu interfaz: el \
@@ -553,12 +585,13 @@ impl App {
             Now::On(_) => ("on", ""),
             Now::Error(e) => ("error", &e[..]),
         };
-        let each = set.versions.get(&set.version).map_or(0, |k| k.delay);
         let ms = |frames: usize| frames as f64 / 48.;
-        let pedal = ms(rack::delay(set.side, s.pedals.len(), each));
+        let pedal = ms(s.delay());
         let card = ms(s.figures.delay + s.figures.card);
         json!({
             "app": env!("CARGO_PKG_VERSION"),
+            "daw": self.line.is_some(),
+            "plugin": s.plugin,
             "phase": if s.firmware.is_some() { "ready" } else { "install" },
             "first": set.first,
             "mode": if set.side { "parallel" } else { "series" },
@@ -626,6 +659,7 @@ impl App {
             system::awake(heard > 0 && since < RESTS.as_millis() as usize);
 
             let mut s = self.lock();
+            self.look_where(&mut s);
             let on = matches!(s.now, Now::On(_));
             let ready = s.firmware.is_some();
             let load = LINK.load_now();
@@ -671,7 +705,7 @@ impl App {
                 (mute, through) = (None, choice.clone());
             }
             // (it is said once, so not while there is nothing installed to play with)
-            match (on && ready, &mute) {
+            match (on && ready && self.line.is_none(), &mute) {
                 (false, _) => mute = None,
                 (true, None) => mute = Some((Instant::now(), heard, false)),
                 (true, Some((_, was, false))) if *was != heard => mute = Some((Instant::now(), heard, true)),

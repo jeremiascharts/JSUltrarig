@@ -1,0 +1,10 @@
+[package]
+name="js-ultrarig-plugin"
+version="1.3.0"
+edition="2021"
+license="PolyForm-Noncommercial-1.0.0"
+[lib]
+name="js_ultrarig_plugin"
+crate-type=["cdylib"]
+[build-dependencies]
+cc="1"

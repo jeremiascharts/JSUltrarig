@@ -6,7 +6,7 @@ use crate::{
     firmware::TOP,
     keep::Memory,
     migrate,
-    port::{Device, Say},
+    port::{At, Device, Say},
     rack::Player,
     rig::Rig,
     settings::Left,
@@ -127,6 +127,7 @@ pub struct Pedal {
     level: i32,
     pan: i32,
     late: i32,
+    at: At,
     /// Its last start, and what puts an end to it.
     turn: usize,
     pub stop: Arc<AtomicBool>,
@@ -135,7 +136,7 @@ pub struct Pedal {
 
 impl Pedal {
     pub fn left(&self) -> Left {
-        Left { bank: self.bank.clone(), level: self.level, pan: self.pan, late: self.late }
+        Left { bank: self.bank.clone(), level: self.level, pan: self.pan, late: self.late, at: self.at }
     }
     /// `again`: how many times a version was installed over itself. Its page isn't the one it was.
     pub fn seen(&self, (url, version): &(String, String), again: usize) -> Value {
@@ -265,11 +266,13 @@ impl App {
     /// The pedals of the last time, or the first one, with the version that was in use.
     pub(super) fn first_pedals(&'static self) {
         let mut s = self.lock();
-        for left in s.settings.pedals.clone() {
-            self.one_more(&mut s, left);
+        let last = s.settings.pedals.clone();
+        let lost = last.into_iter().map(|left| self.one_more(&mut s, left)).filter(Option::is_none).count();
+        if lost > 0 {
+            s.notes.push((true, format!("Este equipo puede con {} pedaleras: faltan {lost} de las que había.", self.most)));
         }
         if s.pedals.is_empty() {
-            self.one_more(&mut s, Left { bank: String::new(), level: 0, pan: 0, late: 0 });
+            self.one_more(&mut s, Left { bank: String::new(), level: 0, pan: 0, late: 0, at: [0; 2] });
         }
         let last = s.settings.version.clone();
         let version = s.installed.iter().find(|v| **v == last).or(s.installed.first()).cloned();
@@ -302,6 +305,7 @@ impl App {
             level: left.level,
             pan: left.pan,
             late: left.late,
+            at: left.at,
             turn: 0,
             stop: Arc::default(),
             plays: None,
@@ -319,12 +323,12 @@ impl App {
         p.stop = Arc::default();
         (p.turn, p.is) = (turn, Is::Starting);
         p.text.clear();
-        let (bank, stop) = (p.bank.clone(), p.stop.clone());
+        let (bank, at, stop) = (p.bank.clone(), p.at, p.stop.clone());
         if p.plays.is_none() {
             s.editors[p.place].1 = version.clone();
         }
         let run = move || {
-            let start = || self.switch_on(&firmware, &version, &bank, stop);
+            let start = || self.switch_on(&firmware, &version, &bank, at, stop);
             let on = catch_unwind(AssertUnwindSafe(start));
             let on = on.unwrap_or_else(|_| Err("UltraRig hizo algo que no se esperaba.".into()));
             self.ready(Plays { turn, version, bank }, on);
@@ -342,6 +346,7 @@ impl App {
         firmware: &Firmware,
         version: &str,
         bank: &str,
+        [preset, scene]: At,
         stop: Arc<AtomicBool>,
     ) -> Result<On, String> {
         let hold = self.hold(version, bank, &stop)?;
@@ -354,6 +359,12 @@ impl App {
         }
         let memory = memory.map(|m| fit(m, firmware.memory)).transpose()?;
         let mut rig = Rig::power_on(firmware, memory.as_ref().map(|m| &m.bytes[..]), stop)?;
+        // (one that isn't there any more: it stays in the first)
+        for (what, n) in [("PLOAD", preset), ("SNAP", scene)] {
+            if n > 0 {
+                rig.command(&format!("{what} {n}"))?;
+            }
+        }
         let keeper = Arc::new(Keeper::new(&path, firmware.memory, |said| match said {
             Ok(done) => self.say(false, done),
             Err(e) => self.fail(e),
@@ -498,7 +509,7 @@ impl App {
         for i in 0..s.pedals.len() {
             if s.pedals[i].bank.is_empty() {
                 match self.some_bank(&mut s) {
-                    Ok(bank) => s.pedals[i].bank = bank,
+                    Ok(bank) => (s.pedals[i].bank, s.pedals[i].at) = (bank, [0; 2]),
                     Err(e) => {
                         (s.pedals[i].is, s.pedals[i].text) = (Is::Failed, e);
                         continue;
@@ -520,7 +531,7 @@ impl App {
             return Err(format!("Este equipo puede con {} a la vez.", self.most));
         }
         let bank = self.some_bank(&mut s)?;
-        let i = self.one_more(&mut s, Left { bank, level: 0, pan: 0, late: 0 }).ok_or_else(gone)?;
+        let i = self.one_more(&mut s, Left { bank, level: 0, pan: 0, late: 0, at: [0; 2] }).ok_or_else(gone)?;
         self.boot(&mut s, i);
         self.tune(&s);
         Ok(s.pedals[i].id)
@@ -570,7 +581,7 @@ impl App {
             }
             return Ok(());
         }
-        p.bank = bank.into();
+        (p.bank, p.at) = (bank.into(), [0; 2]);
         if let Some(was) = p.plays.as_ref().filter(|was| was.version == now && was.bank == bank) {
             // (it still plays: it is enough that the other one doesn't come)
             p.stop.store(true, Relaxed);
@@ -598,10 +609,43 @@ impl App {
         let memory = memory.map_or(Ok(blank(start)), |m| fit(m, start))?;
         let version = s.settings.version.clone();
         let make = if near { Store::add } else { Store::create };
-        s.pedals[i].bank = make(&self.store, &version, name, &memory)?;
+        (s.pedals[i].bank, s.pedals[i].at) = (make(&self.store, &version, name, &memory)?, [0; 2]);
         s.banks = self.store.banks(&version);
         self.boot(&mut s, i);
         Ok(())
+    }
+
+    /// All that a pedal has saved is in its bank.
+    fn written(&self, s: &State, p: &Pedal) -> bool {
+        let held = s.held.iter().find(|h| h.is(&s.settings.version, &p.bank));
+        held.is_none_or(|h| h.keeper.as_ref().is_some_and(|k| k.settled()) && !self.places.owes(p.place))
+    }
+
+    /// The same, for all those that are on, as soon as it is; or a while later, as it is.
+    pub(super) fn all_written<'a>(&'a self, mut s: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        let began = Instant::now();
+        while s.pedals.iter().any(|p| p.is == Is::On && !self.written(&s, p)) && began.elapsed() < WRITTEN {
+            s = self.wait(s);
+        }
+        s
+    }
+
+    /// None of them is on its way.
+    pub(super) fn all_on(&self) -> bool {
+        self.lock().pedals.iter().all(|p| p.is != Is::Starting)
+    }
+
+    /// Where each one is now, to be remembered.
+    pub(super) fn look_where(&self, s: &mut State) {
+        let mut moved = false;
+        for p in s.pedals.iter_mut().filter(|p| p.is == Is::On) {
+            let at = self.ports[p.place].at().unwrap_or(p.at);
+            moved |= at != p.at;
+            p.at = at;
+        }
+        if moved {
+            self.keep(s);
+        }
     }
 
     /// The bank of a pedal again, with another name, for it to go on with the new one.
@@ -610,11 +654,7 @@ impl App {
         let mut s = self.lock();
         let path = loop {
             let p = &s.pedals[s.find(id)?];
-            let held = s.held.iter().find(|h| h.is(&s.settings.version, &p.bank));
-            let written = held.is_none_or(|h| {
-                h.keeper.as_ref().is_some_and(|k| k.settled()) && !self.places.owes(p.place)
-            });
-            if written {
+            if self.written(&s, p) {
                 break self.store.bank(&s.settings.version, &p.bank);
             }
             if began.elapsed() > WRITTEN {
@@ -673,7 +713,7 @@ impl App {
         let i = s.find(id)?;
         if done.is_ok() {
             s.pedals[i].bank.clear();
-            s.pedals[i].bank = self.some_bank(&mut s)?;
+            (s.pedals[i].bank, s.pedals[i].at) = (self.some_bank(&mut s)?, [0; 2]);
         }
         self.boot(&mut s, i);
         done

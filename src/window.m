@@ -1,9 +1,6 @@
-// The app's window on a Mac: the page in the system's own web view (WKWebView), MIDI (Core MIDI) and the
-// way out. What it asks for and is told is in `window.rs`, as for the one of Windows (`window.c`).
-//
-// The web view is as old as the system. Where it can't show UltraRig's editor as it is (before Safari
-// 16.2), the page opens in a browser that can, and this window says so.
-#import <Cocoa/Cocoa.h>
+// The app's window on a Mac, with the page (`page.m`), MIDI (Core MIDI) and the way out. What it asks for
+// and is told is in `window.rs`, as for the one of Windows (`window.c`).
+#import "page.h"
 #import <CoreAudio/CoreAudio.h>
 #import <CoreMIDI/CoreMIDI.h>
 #import <WebKit/WebKit.h>
@@ -18,15 +15,8 @@ int app_close_asked(void);
 void app_end(void);
 void app_note(const unichar *line);
 
-#define PAPER [NSColor colorWithSRGBRed:7 / 255. green:24 / 255. blue:25 / 255. alpha:1]
-#define INK [NSColor colorWithSRGBRed:234 / 255. green:240 / 255. blue:234 / 255. alpha:1]
-
-static NSString *const IN_BROWSER =
-    @"JS UltraRig está abierto en tu navegador.\n\nDeja esta ventana abierta mientras tocas: al cerrarla se apaga.";
-static NSString *const TOO_OLD =
-    @"Este Mac no puede mostrar aquí el editor de UltraRig, así que se ha abierto en el navegador.\n\n"
-    @"Si no se ve bien, instala Google Chrome y vuelve a abrir la app.\n\n"
-    @"Deja esta ventana abierta mientras tocas: al cerrarla se apaga.";
+static NSString *const ALSO =
+    @"\n\nDeja esta ventana abierta mientras tocas: al cerrarla se apaga.";
 
 /// With its end, for as long as the pool lasts.
 static const unichar *units(NSString *text)
@@ -42,160 +32,20 @@ static NSString *taken(const unichar *text)
     return [NSString stringWithCharacters:text length:n];
 }
 
-@interface App : NSObject <NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
+@interface App : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @end
 
 @implementation App {
     NSWindow *window;
-    WKWebView *web;
-    NSTextField *words;
-    NSButton *open;
-    NSURL *page;
+    Page *view;
     id awake;               // (or macOS slows down a program whose window nobody sees)
-    BOOL old, asking, leaving;
-    int deaths;
+    BOOL asking, leaving;
     MIDIClientRef client;
     MIDIPortRef port;
     MIDIEndpointRef plugged;
 }
 
 static App *it;
-
-// ---- What is seen
-
-- (void)say:(NSString *)text
-{
-    [web removeFromSuperview];
-    web.navigationDelegate = nil;
-    web = nil;
-    words.stringValue = text;
-    words.hidden = NO;
-}
-
-/// The page in the person's browser; if this Mac is old, in one that isn't, if there is one.
-- (void)browse:(id)sender
-{
-    NSWorkspace *all = NSWorkspace.sharedWorkspace;
-    NSURL *with = nil;
-    for (NSString *name in old ? @[ @"com.google.Chrome", @"com.microsoft.edgemac", @"com.brave.Browser",
-                                    @"com.vivaldi.Vivaldi", @"com.operasoftware.Opera", @"org.mozilla.firefox" ] : @[])
-        with = with ?: [all URLForApplicationWithBundleIdentifier:name];
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"        // (what came instead needs macOS 10.15)
-    if (!(with && [all openURLs:@[ page ] withApplicationAtURL:with options:0 configuration:@{} error:nil]) &&
-        ![all openURL:page])
-        [self say:[@"No se pudo abrir ningún navegador. Abre en uno esta dirección:\n\n"
-                      stringByAppendingString:page.absoluteString]];
-#pragma clang diagnostic pop
-}
-
-- (void)inBrowser:(NSString *)why
-{
-    app_note(units([@"Ventana: " stringByAppendingString:why]));
-    [self say:old ? TOO_OLD : IN_BROWSER];
-    open.hidden = NO;
-    [self browse:nil];
-}
-
-- (void)load
-{
-    [web loadRequest:[NSURLRequest requestWithURL:page]];
-}
-
-- (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n
-{
-    // (the newest of what UltraRig's page is drawn with)
-    NSString *ask = @"CSS.supports('color', 'color-mix(in srgb, red, blue)') && CSS.supports('selector(:has(a))')";
-    [w evaluateJavaScript:ask completionHandler:^(id can, NSError *e) {
-        if (w != self->web)
-            return;
-        if (![can isKindOfClass:NSNumber.class] || ![can boolValue]) {
-            self->old = YES;
-            return [self inBrowser:@"el WebKit de este macOS es anterior a la página"];
-        }
-        w.hidden = NO;
-        self->words.hidden = YES;
-        [self->window makeFirstResponder:w];
-        app_opened();
-    }];
-}
-
-- (void)webView:(WKWebView *)w didFailProvisionalNavigation:(WKNavigation *)n withError:(NSError *)e
-{
-    if (w.hidden)
-        [self inBrowser:e.localizedDescription];
-}
-
-- (void)webViewWebContentProcessDidTerminate:(WKWebView *)w
-{
-    if (++deaths > 3)
-        return [self inBrowser:@"la página se cierra sola"];
-    app_note(units(@"Ventana: la página se cerró sola, y se carga otra vez"));
-    [self load];
-}
-
-// ---- Where the page can go: its own addresses and those of its pedals. The rest is for the browser
-
-- (void)webView:(WKWebView *)w
-    decidePolicyForNavigationAction:(WKNavigationAction *)a
-                    decisionHandler:(void (^)(WKNavigationActionPolicy))decide
-{
-    NSURL *to = a.request.URL;
-    if (@available(macOS 11.3, *))
-        if (a.shouldPerformDownload)
-            return decide(WKNavigationActionPolicyDownload);
-    BOOL ours = [to.scheme isEqual:@"http"] && [to.host isEqual:page.host];
-    BOOL inside = ours || [@[ @"about", @"data", @"blob" ] containsObject:to.scheme ?: @""];
-    if (a.targetFrame && (a.targetFrame.mainFrame ? ours && [to.port isEqual:page.port] : inside))
-        return decide(WKNavigationActionPolicyAllow);
-    if ([@[ @"http", @"https", @"mailto" ] containsObject:to.scheme ?: @""])
-        [NSWorkspace.sharedWorkspace openURL:to];
-    decide(WKNavigationActionPolicyCancel);
-}
-
-- (void)webView:(WKWebView *)w
-    runOpenPanelWithParameters:(WKOpenPanelParameters *)what
-              initiatedByFrame:(WKFrameInfo *)frame
-             completionHandler:(void (^)(NSArray<NSURL *> *))done
-{
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    panel.allowsMultipleSelection = what.allowsMultipleSelection;
-    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse said) {
-        done(said == NSModalResponseOK ? panel.URLs : nil);
-    }];
-}
-
-- (void)webView:(WKWebView *)w navigationAction:(WKNavigationAction *)a didBecomeDownload:(WKDownload *)d
-    API_AVAILABLE(macos(11.3))
-{
-    d.delegate = self;
-}
-
-- (void)download:(WKDownload *)d
-    decideDestinationUsingResponse:(NSURLResponse *)r
-                 suggestedFilename:(NSString *)name
-                 completionHandler:(void (^)(NSURL *))done API_AVAILABLE(macos(11.3))
-{
-    NSSavePanel *panel = [NSSavePanel savePanel];
-    panel.nameFieldStringValue = name;
-    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse said) {
-        if (said != NSModalResponseOK)
-            return done(nil);
-        // (it has been asked whether it can take its place, and a download never does)
-        [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];
-        done(panel.URL);
-    }];
-}
-
-- (void)download:(WKDownload *)d didFailWithError:(NSError *)e resumeData:(NSData *)rest API_AVAILABLE(macos(11.3))
-{
-    if (e.code == NSURLErrorCancelled)
-        return;
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = @"No se pudo guardar el archivo";
-    alert.informativeText = e.localizedDescription;
-    [alert beginSheetModalForWindow:window completionHandler:nil];
-}
 
 // ---- MIDI, and whatever is plugged in or out
 
@@ -295,20 +145,15 @@ static App *it;
     [window center];
     [window setFrameAutosaveName:@"ventana"];
 
-    NSView *inside = window.contentView;
-    NSRect middle = NSInsetRect(inside.bounds, (inside.bounds.size.width - 560) / 2, 0);
-    words = [NSTextField wrappingLabelWithString:@"Abriendo JS UltraRig…"];
-    words.alignment = NSTextAlignmentCenter;
-    words.font = [NSFont systemFontOfSize:16];
-    words.textColor = INK;
-    words.frame = NSMakeRect(middle.origin.x, inside.bounds.size.height / 2, 560, 220);
-    open = [NSButton buttonWithTitle:@"Abrir la página otra vez" target:self action:@selector(browse:)];
-    open.hidden = YES;
-    open.frame = NSMakeRect(middle.origin.x + 170, inside.bounds.size.height / 2 - 50, 220, 32);
-    for (NSView *v in @[ words, open ]) {
-        v.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
-        [inside addSubview:v];
-    }
+    view = [[Page alloc] initWithFrame:window.contentView.bounds];
+    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    view.also = ALSO;
+    view.note = ^(NSString *text) { app_note(units([@"Ventana: " stringByAppendingString:text])); };
+    view.opened = ^(NSView *web) {
+        [it->window makeFirstResponder:web];
+        app_opened();
+    };
+    [window.contentView addSubview:view];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n
@@ -322,26 +167,17 @@ static App *it;
     unichar text[1200];
     int begun = app_url(text, 1200);
     if (!begun)
-        return [self say:taken(text)];
-    page = [NSURL URLWithString:taken(text)];
+        return [view say:taken(text)];
+    NSURL *page = [NSURL URLWithString:taken(text)];
     // (Core MIDI may take a second to answer the first time)
     [self performSelector:@selector(listen) withObject:nil afterDelay:0.5];
 
     NSString *version = [NSBundle bundleForClass:WKWebView.class].infoDictionary[@"CFBundleVersion"];
     if (NSEvent.modifierFlags & NSEventModifierFlagShift)
-        return [self inBrowser:@"con Mayús"];
+        return [view show:page inBrowser:@"con Mayús"];
     if (!app_may_open(units([@"WebKit " stringByAppendingString:version ?: @""])))
-        return [self inBrowser:@"la última vez no llegó a abrirse"];
-    WKWebViewConfiguration *how = [WKWebViewConfiguration new];
-    if (@available(macOS 12.3, *))
-        how.preferences.elementFullscreenEnabled = YES;
-    web = [[WKWebView alloc] initWithFrame:window.contentView.bounds configuration:how];
-    web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    web.navigationDelegate = self;
-    web.UIDelegate = self;
-    web.hidden = YES;       // (until there is something to see: it is white)
-    [window.contentView addSubview:web];
-    [self load];
+        return [view show:page inBrowser:@"la última vez no llegó a abrirse"];
+    [view show:page];
 }
 
 /// The second time the person wants out whatever the page says. (macOS pays no attention to it.)

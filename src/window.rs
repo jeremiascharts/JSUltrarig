@@ -1,9 +1,37 @@
 // The window's end in Rust: what `window.c` asks for, or `window.m` on a Mac, and what it is told.
 // Where there is no window of ours (another system, or the program looked at in a browser), the few
 // things that need one do what they can.
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Condvar, Mutex, PoisonError},
+};
 
 static OVER: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+
+/// Where this person's programs keep what they know. (Of whoever it is, and not of the program, which a system
+/// may have shut in a place of its own.)
+fn home() -> PathBuf {
+    #[cfg(windows)]
+    let home = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let home = std::env::home_dir().map(|h| h.join("Library/Application Support"));
+    home.unwrap_or_default().join("JS UltraRig")
+}
+/// There the app says where it is, for the plugins.
+const PLACE: &str = "carpeta.txt";
+
+fn here_is(folder: &Path) {
+    let (home, folder) = (home(), folder.to_string_lossy());
+    let at = home.join(PLACE);
+    if std::fs::read_to_string(&at).ok().as_deref() != Some(&folder) {
+        let _ = std::fs::create_dir_all(home).and_then(|()| std::fs::write(at, &*folder));
+    }
+}
+/// Where the app was the last time.
+pub fn the_apps() -> PathBuf {
+    let home = home();
+    std::fs::read_to_string(home.join(PLACE)).map_or(home, PathBuf::from)
+}
 
 /// Until the page says that it is over: for who has no window.
 pub fn stay_open() {
@@ -72,8 +100,7 @@ mod its {
         let exe = std::env::current_exe().unwrap_or_default();
         match exe.ancestors().nth(4) {
             Some(beside) if beside.join("datos").is_dir() => beside.into(),
-            _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join("Library/Application Support/JS UltraRig"),
+            _ => super::home(),
         }
     }
 
@@ -106,6 +133,7 @@ mod its {
         } else {
             App::start(&folder).and_then(|app| {
                 let _ = APP.set(app);
+                super::here_is(&folder);
                 site::start(app)
             })
         };

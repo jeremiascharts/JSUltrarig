@@ -1,6 +1,6 @@
 # JS UltraRig
 
-**UltraRig en el ordenador, sin pedalera.** Una app portable para Windows y Mac que hace de Tank-G V2 virtual. La primera vez se le instala el UltraRig oficial, como a una pedalera. Desde entonces se abre directamente en su editor, con la guitarra entrando y saliendo por una tarjeta de sonido.
+**UltraRig en el ordenador, sin pedalera.** Una app portable para Windows y Mac que hace de Tank-G V2 virtual, y un plugin para usarlo dentro de un DAW. La primera vez se le instala el UltraRig oficial, como a una pedalera. Desde entonces se abre directamente en su editor, con la guitarra entrando y saliendo por una tarjeta de sonido.
 
 **[Descargar la app para Windows o para Mac](https://github.com/jeremiascharts/JSUltrarig/releases/latest)**
 
@@ -16,10 +16,11 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 | Varias pedaleras a la vez, y bancos sin límite | Funcionan |
 | Sonido en directo por ASIO | En uso en un Acer con procesador Intel y Windows 11. Con la 1.0.0, las cadenas más cargadas se cortaban allí de vez en cuando. La 1.1.0 calcula lo mismo con menos trabajo ([Velocidad](#velocidad)), y falta oírla en él |
 | Sonido en directo en el Mac | Probado con tarjetas virtuales: lo que sale vuelve con el retardo que la app declara. Falta oírlo con una de verdad |
+| Dentro de un DAW | Plugin VST3 para Windows y Mac, y Audio Unit para Mac ([Dentro de un DAW](#dentro-de-un-daw)). Probado con REAPER en los dos sistemas, y con los validadores pluginval y auval |
 | La ventana | En Windows, probada en uno simulado y en uso en ese Acer. En el Mac, probada con macOS 26 y 15, en procesadores de Apple e Intel |
 | Botones, perillas, pantalla, luces, Bluetooth y batería de la pedalera | No existen aquí. Se usa el editor |
 
-**Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo. La app está hecha para macOS desde el 10.13, pero no se ha probado en ninguno anterior al 15.
+**Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo. La app está hecha para macOS desde el 10.13, pero no se ha probado en ninguno anterior al 15. El plugin no se ha abierto en Live, Cubase, Logic ni GarageBand.
 
 ## Usarla
 
@@ -31,6 +32,16 @@ La app está en la [página de descargas](https://github.com/jeremiascharts/JSUl
 En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedalera, con sus bancos, cómo se conectan, la entrada, la salida y el retardo total. Todo lo demás es el editor de UltraRig.
 
 La app guarda lo suyo en la carpeta `datos`: en Windows, a su lado; en el Mac, en `~/Library/Application Support/JS UltraRig`, o a su lado si ya hay una. La misma carpeta sirve en los dos. Sólo usa internet para buscar y descargar UltraRig, desde el GitHub de su autor, y comprueba el SHA-256 que GitHub publica de cada archivo.
+
+### Dentro de un DAW
+
+La app trae el plugin, y lo instala el botón «Instalar el plugin» de sus Ajustes: VST3 en Windows, y VST3 y Audio Unit en el Mac. Sale entre los efectos como «JS UltraRig», con la misma ventana que la app y los editores de UltraRig dentro.
+
+- **Usa el UltraRig de la app,** así que ella tiene que estar en ese ordenador, con UltraRig instalado.
+- **Los presets, las pedaleras y sus bancos se guardan con el proyecto.** La primera vez son los de la app, y desde ahí ninguno toca los del otro. Lo que esté sin guardar en el editor no va con el proyecto.
+- **El retardo se lo dice al DAW,** que lo descuenta: con búferes de 128 a 48 kHz son 384 muestras (8 ms). Es lo que tarda un preset con captura; UltraRig tarda 64 menos (1,3 ms) sin ella, y 64 más en los primeros 17 segundos. A otra frecuencia, el plugin la convierte.
+- **Cada plugin es una pedalera entera** y ocupa un núcleo del procesador.
+- No se automatiza ni recibe MIDI del DAW. No hay versión AAX (Pro Tools): Avid exige su propia firma.
 
 ## Más allá de la pedalera
 
@@ -97,6 +108,7 @@ Lo que ha cambiado en el motor:
 - **Las pedaleras** suenan juntas en `src/rack.rs`, cada una en su hilo. Un cambio de banco se prepara aparte, mientras la de ahora sigue sonando.
 - **El audio** lo marca la tarjeta. Su aviso (`src/asio.rs`, y `src/coreaudio.m` en el Mac) sólo copia muestras a dos colas sin bloqueos (`src/live.rs`). Un hilo con prioridad de audio ejecuta el firmware en bloques de 64 muestras. No hay deriva ni remuestreo.
 - **El editor** es la página de los paquetes oficiales, servida sin cambios desde el propio ordenador (`src/editor.rs`). Cree estar hablando con un puerto serie USB: al otro lado está el puerto USB emulado de la pedalera (`src/port.rs`).
+- **El plugin** (`plugin/`) es una pieza pequeña: pasa el sonido y muestra la página. Las pedaleras las lleva un programa aparte, el mismo de la app sin su ventana (`--plugin`, en `src/app/daw.rs`), uno por cada plugin. Si se cae, el DAW sigue abierto. Cada bloque va y vuelve por una conexión local, y el plugin espera a que esté: por eso exporta más deprisa que en tiempo real sin perder nada.
 - **La ventana** (`src/window.c`) es WebView2, la pieza de Microsoft que viene con Windows 11. Muestra la página de la app (`src/ui/`), y dentro de ella los editores. En el Mac (`src/window.m`) es WKWebView, la del propio sistema. Si no puede, la app se abre en el navegador.
 - **Los bancos** se guardan mientras se toca, en un archivo nuevo que sustituye al anterior cuando está completo (`src/keep.rs`). Si no se puede (el disco está lleno, otro programa tiene cogido el archivo), se sigue intentando mientras la app esté abierta, aunque la pedalera ya tenga otro banco. Lo que se quita va a una papelera.
 - **Los fallos ajenos** no la dejan sin abrir (`src/guard.rs`). Si el controlador de la tarjeta o WebView2 cierran el programa, la siguiente vez arranca sin ellos y lo dice.
@@ -140,7 +152,7 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 python3 package.py mac
 ```
 
-`package.py` deja en `target/` la carpeta de la app y su ZIP (en `target/mac/` los del Mac). No llevan nada de UltraRig.
+`package.py` deja en `target/` la carpeta de la app, con el plugin dentro, y su ZIP (en `target/mac/` los del Mac). No llevan nada de UltraRig.
 
 ```sh
 cargo test --locked --workspace --release
@@ -152,7 +164,7 @@ python3 tests/app.py target/release/js-ultrarig-virtual PAQUETES
 ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig::
 ```
 
-Pasan las 333 pruebas del motor (335 en x86-64), las 90 de la app, las 12 de la app entera y las 10 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
+Pasan las 333 pruebas del motor (335 en x86-64), las 94 de la app, las 2 del plugin, las 12 de la app entera y las 10 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
 
 ### Paquetes verificados
 

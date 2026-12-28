@@ -21,8 +21,8 @@ fn main() {
 }
 
 fn mac() {
-    let files = ["src/window.m", "src/coreaudio.m", "src/net.m"];
-    for file in files {
+    let files = ["src/window.m", "src/page.m", "src/coreaudio.m", "src/net.m"];
+    for file in files.into_iter().chain(["src/page.h"]) {
         println!("cargo:rerun-if-changed={file}");
     }
     cc::Build::new().files(files).flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("mac");

@@ -188,7 +188,11 @@ dialog .row { justify-content: flex-end }
   .fader { padding: 0 6px; gap: 6px }
   #bar.many .fader > span:first-child { display: none }
 }
+/* ---- inside a DAW there is no card, nor anything to install ---- */
+.daw .alone, :root:not(.daw) #in-daw { display: none !important }
+
 @media (max-width: 900px) {
+  #add span { display: none }
   #install { grid-template-columns: 1fr; overflow-y: auto }
 }
 @media (prefers-reduced-motion: reduce) {

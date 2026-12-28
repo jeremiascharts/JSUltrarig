@@ -155,6 +155,9 @@ pub struct Link {
     card: AtomicUsize,
     /// Somebody hears it: there is a card.
     heard: AtomicBool,
+    /// Whoever takes the sound waits for it (`open_waiting`), so there is no reserve to grow.
+    waits: AtomicBool,
+    waiting: Mutex<Option<std::thread::Thread>>,
     /// Frames to drop when they come, and of silence to play before the next one.
     late: AtomicUsize,
     hold: AtomicUsize,
@@ -226,6 +229,8 @@ impl Link {
             reserve: ZERO,
             card: ZERO,
             heard: AtomicBool::new(false),
+            waits: AtomicBool::new(false),
+            waiting: Mutex::new(None),
             late: ZERO,
             hold: ZERO,
             gap: ZERO,
@@ -262,12 +267,27 @@ impl Link {
     /// A session from its start, with a driver's buffers of `n`. No callback may be running. The
     /// engine, whenever it is there, puts the queues in order.
     pub fn open(&self, n: usize, reserve: usize) {
-        self.heard.store(true, Relaxed);
+        *lock(&self.waiting) = None;
+        self.start(n, reserve, false);
+    }
+
+    /// The same for a project of a DAW, that has time for what it asks: before each `turn` this thread
+    /// waits for it (`wait`). The sound is all there from its first frame, and as late with any buffers
+    /// of up to `n`: as with odd ones, that are the hardest to make of whole blocks.
+    pub fn open_waiting(&self, n: usize) {
+        *lock(&self.waiting) = Some(std::thread::current());
+        self.start(n | 1, 0, true);
+    }
+
+    fn start(&self, n: usize, reserve: usize, waits: bool) {
+        // (awake between blocks, the engines of a project's many tracks would leave no processor free)
+        self.heard.store(!waits, Relaxed);
+        self.waits.store(waits, Relaxed);
         self.size.store(n, Relaxed);
         self.reserve.store(reserve.min(RESERVE), Relaxed);
+        self.frames.store(if waits { SETTLED } else { 0 }, Relaxed);
         for a in [
             &self.card,
-            &self.frames,
             &self.gaps,
             &self.silent,
             &self.worst,
@@ -277,10 +297,11 @@ impl Link {
             a.store(0, Relaxed);
         }
         self.spare.store(usize::MAX, Relaxed);
-        for a in [&self.gains[1], &self.peaks[0], &self.peaks[1]] {
+        for a in [&self.peaks[0], &self.peaks[1]] {
             set(a, 0.);
         }
         self.gains[0].store(self.boost.load(Relaxed), Relaxed);
+        set(&self.gains[1], if waits { get(&self.volume) } else { 0. });
         self.asked.fetch_add(1, Release);
         self.wake();
     }
@@ -315,12 +336,37 @@ impl Link {
         ] {
             a.store(0, Relaxed);
         }
-        for a in [&self.fade, &self.rise, &self.last[0], &self.last[1]] {
+        let waits = self.waits.load(Relaxed);
+        for a in [&self.fade, &self.rise] {
+            set(a, if waits { 1. } else { 0. });
+        }
+        for a in &self.last {
             set(a, 0.);
         }
         let delay = Self::delay(self.size.load(Relaxed), self.reserve.load(Relaxed));
         self.output.push(std::iter::repeat_n(0, 2 * delay));
-        self.blank.store(delay, Relaxed);
+        self.blank.store(if waits { 0 } else { delay }, Relaxed);
+    }
+
+    /// Until there are `n` frames to play, or that time has passed. (After `open_waiting`, its thread.)
+    pub fn wait(&self, n: usize, time: Duration) {
+        let since = Instant::now();
+        while self.lost() || self.output.len() < 2 * n {
+            let left = time.saturating_sub(since.elapsed());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::park_timeout(left);
+        }
+    }
+
+    /// There is more to play.
+    fn call(&self) {
+        if let Ok(waiting) = self.waiting.try_lock() {
+            if let Some(t) = &*waiting {
+                t.unpark();
+            }
+        }
     }
 
     /// The driver starts again with buffers of `n`, with the engine at work and no callback
@@ -521,7 +567,8 @@ impl Link {
                 self.gaps.fetch_add(usize::from(!goes_on), Relaxed);
                 let grown = if goes_on { was - 1 } else { 0 };
                 let reserve = self.reserve.load(Relaxed);
-                let more = missing.min(GROWTH - grown).min(RESERVE - reserve);
+                let most = if self.waits.load(Relaxed) { 0 } else { GROWTH - grown };
+                let more = missing.min(most).min(RESERVE - reserve);
                 self.reserve.store(reserve + more, Relaxed);
                 late -= more;
                 gap = 1 + grown + more;
@@ -555,6 +602,7 @@ impl Link {
             if asked != self.done.load(Relaxed) {
                 self.begin();
                 self.done.store(asked, Release);
+                self.call();
             }
             if self.input.len() < BLOCK {
                 let since = Instant::now();
@@ -582,6 +630,7 @@ impl Link {
             // (full: only if the driver stopped, and then nothing plays)
             self.output.push(out.iter().copied());
             self.blocks.fetch_add(1, Release);
+            self.call();
         }
         *lock(&self.engine) = None;
         self.ending.store(false, Release);
@@ -591,7 +640,7 @@ impl Link {
 /// A sound card that isn't there: it takes `guitar` over and over (24 bits; empty: silence) at
 /// its pace, or at the pedals' if that is slower, and what comes out is heard by nobody. For them to
 /// be edited without one.
-pub fn no_card(link: &Link, guitar: &[i32], stop: impl Fn() -> bool) {
+pub fn no_card(link: &Link, guitar: &[i32], mut stop: impl FnMut() -> bool) {
     const N: usize = 240;
     link.open(N, FIRST);
     link.heard.store(false, Relaxed);
@@ -763,6 +812,35 @@ mod tests {
     /// The engine has done all it can with what it was given.
     fn settled(link: &Link) {
         wait(|| link.blocks.load(Acquire) == link.input.put.load(Relaxed) / BLOCK);
+    }
+
+    #[test]
+    fn a_project_has_it_all_whatever_it_asks_for_and_however_long_it_takes() {
+        static LINK: Link = Link::new();
+        let (late, its) = channel();
+        let engine = std::thread::spawn(|| LINK.play(&mut Echo(its)));
+        LINK.set_volume(0.);
+        for most in [1, 64, 100, 256] {
+            LINK.open_waiting(most);
+            let mut out = Vec::new();
+            for (k, n) in [1, 64, 7, 256, 255, 64, 100, 256, 256, 3].iter().cycle().take(200).enumerate() {
+                if k == 20 {
+                    late.send(STALL).unwrap();
+                }
+                let n = *n.min(&most);
+                LINK.wait(n, Duration::from_secs(5));
+                out.extend(turn(&LINK, n, out.len(), false));
+            }
+            let delay = Link::delay(most | 1, 0);
+            for (i, v) in out.iter().enumerate() {
+                let right = if i < delay { 0. } else { value(i - delay) };
+                assert!((v - right).abs() < 1e-5, "{most} {i}: {v} {right}");
+            }
+            let f = LINK.figures();
+            assert_eq!((f.gaps, f.reserve, f.delay), (0, 0, delay));
+        }
+        LINK.end();
+        engine.join().unwrap();
     }
 
     #[test]

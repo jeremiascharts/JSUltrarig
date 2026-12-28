@@ -61,7 +61,7 @@
     <button id="sheet-close" class="quiet">Cerrar</button>
   </header>
   <p id="first-words" hidden>Elige por dónde entra tu guitarra y por dónde la quieres oír. Queda guardado.</p>
-  <form id="sound">
+  <form id="sound" class="alone">
     <label>Tarjeta de sonido<select id="card"></select></label>
     <p id="sound-error" role="alert" hidden></p>
     <div class="pair">
@@ -77,10 +77,14 @@
     <label>Controlador MIDI<select id="midi"></select></label>
   </form>
   <dl id="figures"></dl>
-  <h3>UltraRig</h3>
-  <div id="versions"></div>
-  <label class="check"><input type="checkbox" id="check-news">Avisarme cuando salga una versión nueva</label>
-  <div class="row">
+  <p id="in-daw" class="small">Los presets, las pedaleras y sus bancos se guardan con el proyecto del DAW, y lo que cambies aquí no toca los de la app. Guarda el preset en la pedalera antes de guardar el proyecto. UltraRig se instala y se actualiza en la app.</p>
+  <h3 class="of-plugin">Plugin para tu DAW</h3>
+  <p id="plugin-text" class="small of-plugin"></p>
+  <button id="plugin" class="of-plugin"></button>
+  <h3 class="alone">UltraRig</h3>
+  <div id="versions" class="alone"></div>
+  <label class="check alone"><input type="checkbox" id="check-news">Avisarme cuando salga una versión nueva</label>
+  <div class="row alone">
     <button id="look-news">Buscar ahora</button>
     <button id="update-file">Instalar desde un archivo</button>
   </div>

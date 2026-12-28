@@ -383,11 +383,12 @@ function menuItems(pedal) {
       if (files.length && await leave(pedal.id) && !await upload(files, "bank/import?pedal=" + pedal.id)) tell(pedal.id, "resume");
     })),
     item("Mover a la papelera", async () => {
-      const sure = await ask(`¿Quitar el banco «${pedal.bank}»?`, "Sus presets dejan de estar en la app. El archivo queda en la carpeta «papelera» de los datos, y «Importar un banco» lo recupera.", "Mover a la papelera");
+      const sure = await ask(`¿Quitar el banco «${pedal.bank}»?`, state.daw ? "Sus presets dejan de estar en este proyecto. Los de la app siguen como estaban, y si tiene un banco con ese nombre, vuelve al abrir el proyecto."
+        : "Sus presets dejan de estar en la app. El archivo queda en la carpeta «papelera» de los datos, y «Importar un banco» lo recupera.", "Mover a la papelera");
       if (sure) change([pedal.id], "bank/trash", { pedal: pedal.id });
     }, state.banks.length < 2),
-    item("Abrir la carpeta de bancos", () => send("folder")),
   ];
+  if (!state.daw) inside.push(item("Abrir la carpeta de bancos", () => send("folder")));
   if (state.pedals.length > 1 || pedal.level) {
     const slider = (name, field, low, high, say, step = 1) => {
       const out = make("output", { textContent: say(pedal[field]) });
@@ -445,7 +446,7 @@ function renderSheet() {
   const rows = s.state === "on" ? [
     ["Retardo total", `${number(s.delay.total, 1)} ms`],
     [state.pedals.length > 1 ? "De las pedaleras" : "De la pedalera", `${number(s.delay.pedal, 1)} ms`, "El propio de UltraRig. Una captura en el preset añade entre 1 y 3 ms."],
-    ["De la tarjeta y el búfer", `${number(s.delay.card, 1)} ms`],
+    [state.daw ? "Del búfer" : "De la tarjeta y el búfer", `${number(s.delay.card, 1)} ms`],
     ["Uso del procesador", `${number(100 * s.load)} %`],
     ["Cortes de sonido", number(s.gaps)],
   ] : [];
@@ -461,10 +462,24 @@ function renderSheet() {
     } }));
     return row;
   }));
+  const [words, button] = {
+    none: ["UltraRig dentro de tu DAW, como un efecto más.", "Instalar el plugin"],
+    old: ["El de tu DAW es de otra versión de la app.", "Actualizar el plugin"],
+    same: ["Instalado. En tu DAW está entre los efectos, como «JS UltraRig». Si no sale, haz que vuelva a buscar los plugins.", ""],
+  }[state.plugin] || ["", ""];
+  for (const el of document.querySelectorAll(".of-plugin")) el.hidden = !words;
+  $("plugin-text").textContent = words;
+  $("plugin").textContent = button;
+  $("plugin").hidden = !button;
   $("check-news").checked = u.check;
   $("look-news").disabled = $("update-file").disabled = !!u.job;
   $("about").textContent = `JS UltraRig ${state.app}. UltraRig es de su autor y no forma parte de este programa.`;
 }
+$("plugin").onclick = async e => {
+  e.target.disabled = true;            // (Windows asks for permission, and it may take a while)
+  await send("plugin");
+  e.target.disabled = false;
+};
 $("card").onchange = e => send("sound", { card: e.target.value });
 $("input").onchange = e => send("sound", { input: +e.target.value });
 $("output").onchange = e => send("sound", { output: +e.target.value });
@@ -627,12 +642,15 @@ function renderNews() {
 function renderHealth() {
   const s = state.sound, h = $("health");
   const [text, look] = s.state === "on" ? (s.load > 0.85 ? ["Al límite", "bad"] : [`${number(s.delay.total, 1)} ms`, ""])
-    : s.state === "starting" ? ["Abriendo…", "busy"] : s.state === "error" ? ["Sin sonido", "bad"] : ["Sin tarjeta", "busy"];
+    : s.state === "starting" ? ["Abriendo…", "busy"] : s.state === "error" ? ["Sin sonido", "bad"]
+    : [state.daw ? "Parado" : "Sin tarjeta", "busy"];
   h.textContent = text;
+  h.title = state.daw && s.text || "Retardo de la guitarra a los altavoces";
   h.className = look;
 }
 
 function render() {
+  document.documentElement.classList.toggle("daw", state.daw);
   $("bar").hidden = state.phase === "install";
   renderInstall();
   if (state.phase !== "install") {

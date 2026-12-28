@@ -1,5 +1,5 @@
 // What the app remembers from one time to the next: `datos/ajustes.json`.
-use crate::{live, rack, sound::Choice};
+use crate::{live, port::At, rack, sound::Choice};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -12,6 +12,8 @@ pub struct Left {
     pub pan: i32,
     /// Frames that it sounds later than the others, side by side.
     pub late: i32,
+    /// Where it was. By itself, a pedal begins with its first preset.
+    pub at: At,
 }
 
 /// What is known of an installed version since it was tried.
@@ -58,6 +60,7 @@ pub const VOLUME: std::ops::RangeInclusive<i32> = -60..=0;
 pub const LEVEL: std::ops::RangeInclusive<i32> = -40..=12;
 pub const PAN: std::ops::RangeInclusive<i32> = -100..=100;
 pub const LATE: std::ops::RangeInclusive<i32> = 0..=rack::LATEST as i32;
+const AT: std::ops::RangeInclusive<i32> = -1..=999;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -102,6 +105,7 @@ impl Settings {
                 level: within(&p["level"], &LEVEL).unwrap_or(0),
                 pan: within(&p["pan"], &PAN).unwrap_or(0),
                 late: within(&p["late"], &LATE).unwrap_or(0),
+                at: [0, 1].map(|i| within(&p["at"][i], &AT).unwrap_or(0)),
             })
         };
         let known = |(name, k): (&String, &Value)| {
@@ -138,7 +142,7 @@ impl Settings {
 
     pub fn file(&self) -> Vec<u8> {
         let known = |(name, k): (&String, &Known)| (name.clone(), json!({ "delay": k.delay, "sum": k.sum }));
-        let left = |p: &Left| json!({ "bank": p.bank, "level": p.level, "pan": p.pan, "late": p.late });
+        let left = |p: &Left| json!({ "bank": p.bank, "level": p.level, "pan": p.pan, "late": p.late, "at": p.at });
         let v = json!({
             "version": self.version,
             "versions": self.versions.iter().map(known).collect::<Map<_, _>>(),
@@ -172,8 +176,8 @@ mod tests {
             version: "alpha15".into(),
             versions: [("alpha15".into(), Known { delay: 192, sum: "ab".into() })].into(),
             pedals: vec![
-                Left { bank: "Ñandú «1»".into(), level: -40, pan: 100, late: 64 },
-                Left { bank: "b\\\"".into(), level: 12, pan: -100, late: 0 },
+                Left { bank: "Ñandú «1»".into(), level: -40, pan: 100, late: 64, at: [12, 3] },
+                Left { bank: "b\\\"".into(), level: 12, pan: -100, late: 0, at: [-1, 0] },
             ],
             side: true,
             sound: Choice { card: "M-Audio AIR 192|4".into(), input: 1, output: 2, buffer: 128 },
@@ -199,7 +203,7 @@ mod tests {
         let odd = r#"{"version":3,"versions":[],"pedals":[{"level":0},7,{"bank":"a","level":99,"late":-1}],"side":"sí",
             "card":null,"input":-3,"output":9999,"buffer":99999,"reserve":-1,"gain":21,"volume":"alto",
             "midi":[],"first":0,"check":2,"looked":-4,"window":[1,2,3,4]}"#;
-        let but = Settings { pedals: vec![Left { bank: "a".into(), level: 0, pan: 0, late: 0 }], ..Default::default() };
+        let but = Settings { pedals: vec![Left { bank: "a".into(), level: 0, pan: 0, late: 0, at: [0; 2] }], ..Default::default() };
         assert_eq!(Settings::read(odd.as_bytes()), but);
         for no in ["[5,0,1,9,1]", "[0,0,9,9,0]", "[0,0,9,9,3]", "[0,0,9,9]", "[]", "3"] {
             assert_eq!(Settings::read(format!("{{\"window\":{no}}}").as_bytes()).window, None, "{no}");

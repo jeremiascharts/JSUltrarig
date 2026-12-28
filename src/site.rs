@@ -62,6 +62,9 @@ fn answer(t: &mut Talk, app: &'static App) -> Result<Then> {
             let done = act(app, &what[3..], &body);
             said(t, done)?
         }
+        // the plugin's: its sound, from then on by this same connection, and what its project keeps
+        ("GET", "sound") if app.connect(t.socket)? => return Ok(Then::Close),
+        ("GET", "project") => t.ok("application/octet-stream", &app.pack())?,
         ("GET", _) => t.missing()?,
         _ => t.answer("405 Method Not Allowed", http::TEXT, b"")?,
     }
@@ -135,6 +138,9 @@ fn act(app: &'static App, what: &str, with: &Value) -> std::result::Result<Value
     if what == "close" {
         app.knows_it_closes();
     }
+    if app.in_daw() && ["install", "version", "check", "folder", "plugin"].contains(&what) {
+        return Err("Eso se hace en la app JS UltraRig.".into());
+    }
     match what {
         "sound" => app.set_sound(with)?,
         "retry" => app.retry(),
@@ -153,6 +159,7 @@ fn act(app: &'static App, what: &str, with: &Value) -> std::result::Result<Value
         "bank/rename" => app.rename_bank(id("pedal"), text("name"))?,
         "bank/trash" => app.trash_bank(id("pedal"))?,
         "folder" => app.show_banks()?,
+        "plugin" => app.install_plugin()?,
         "install" => app.install(text("from") == "web")?,
         "install/go" => app.go_on(),
         "install/stop" => app.stop_install(),

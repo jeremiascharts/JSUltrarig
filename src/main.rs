@@ -13,6 +13,7 @@ mod meter;
 mod migrate;
 mod net;
 mod packages;
+mod poll;
 mod port;
 mod rack;
 mod releases;
@@ -29,6 +30,9 @@ fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "--rig") {
         std::process::exit(rig::console(args.into_iter().skip(1)));
+    }
+    if args.first().is_some_and(|a| a == "--plugin") {
+        std::process::exit(app::daw::main());
     }
     #[cfg(windows)]
     window::open();
