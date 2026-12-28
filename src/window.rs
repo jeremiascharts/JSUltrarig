@@ -48,7 +48,10 @@ mod its {
     use crate::{app::App, site, system};
     use std::{
         path::PathBuf,
-        sync::OnceLock,
+        sync::{
+            atomic::{AtomicBool, Ordering::Relaxed},
+            OnceLock,
+        },
     };
 
     extern "C" {
@@ -60,6 +63,7 @@ mod its {
     }
 
     static APP: OnceLock<&'static App> = OnceLock::new();
+    static ASKED: AtomicBool = AtomicBool::new(false);
 
     const PACKED: &str = "JS UltraRig está abierto desde dentro del ZIP, y ahí no se guardaría nada.\n\n\
         Cierra esta ventana. Haz clic derecho en el ZIP, elige «Extraer todo», y abre «JS UltraRig» \
@@ -81,7 +85,9 @@ mod its {
     pub fn stay() {
         unsafe { window_stay() }
     }
+    /// (The list that this asks for isn't a sign that something was plugged in or out.)
     pub fn midi_changed() {
+        ASKED.store(true, Relaxed);
         unsafe { window_midi_changed() }
     }
 
@@ -195,7 +201,9 @@ mod its {
         let names = unsafe { taken(names) }.lines().map(String::from).collect();
         let wrong = "Otro programa está usando tu controlador MIDI. Ciérralo y vuelve a elegirlo.";
         app.midi_list(names, if state == 3 { wrong } else { "" });
-        app.devices();
+        if !ASKED.swap(false, Relaxed) {
+            app.devices();
+        }
     }
 
     #[no_mangle]

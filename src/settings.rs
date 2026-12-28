@@ -46,8 +46,6 @@ pub struct Settings {
     pub volume: i32,
     /// The MIDI input's name. Empty: none.
     pub midi: String,
-    /// What a real pedal has to be told to be as it was before it was made an interface.
-    pub back: Vec<String>,
     /// Nobody has seen these settings yet.
     pub first: bool,
     /// New versions are looked for, and when they were for the last time (seconds since 1970).
@@ -77,7 +75,6 @@ impl Default for Settings {
             gain: 0,
             volume: -12,
             midi: String::new(),
-            back: Vec::new(),
             first: true,
             check: true,
             looked: 0,
@@ -136,7 +133,6 @@ impl Settings {
             gain: within(&v["gain"], &GAIN).unwrap_or(or.gain),
             volume: within(&v["volume"], &VOLUME).unwrap_or(or.volume),
             midi: text(&v["midi"]).unwrap_or_default(),
-            back: v["back"].as_array().into_iter().flatten().filter_map(text).collect(),
             first: v["first"].as_bool().unwrap_or(or.first),
             check: v["check"].as_bool().unwrap_or(or.check),
             looked: v["looked"].as_u64().unwrap_or(0),
@@ -161,7 +157,6 @@ impl Settings {
             "gain": self.gain,
             "volume": self.volume,
             "midi": self.midi,
-            "back": self.back,
             "first": self.first,
             "check": self.check,
             "looked": self.looked,
@@ -191,7 +186,6 @@ mod tests {
             gain: -20,
             volume: -60,
             midi: "FootCtrl".into(),
-            back: vec!["FSA 0 0 1 0 255".into(), "USBA dry 0".into()],
             first: false,
             check: false,
             looked: 1_766_850_000,
@@ -208,7 +202,7 @@ mod tests {
         }
         let odd = r#"{"version":3,"versions":[],"pedals":[{"level":0},7,{"bank":"a","level":99,"late":-1}],"side":"sí",
             "card":null,"input":-3,"output":9999,"buffer":99999,"reserve":-1,"gain":21,"volume":"alto",
-            "midi":[],"back":[3],"first":0,"check":2,"looked":-4,"window":[1,2,3,4]}"#;
+            "midi":[],"first":0,"check":2,"looked":-4,"window":[1,2,3,4]}"#;
         let but = Settings { pedals: vec![Left { bank: "a".into(), level: 0, pan: 0, late: 0, at: [0; 2] }], ..Default::default() };
         assert_eq!(Settings::read(odd.as_bytes()), but);
         for no in ["[5,0,1,9,1]", "[0,0,9,9,0]", "[0,0,9,9,3]", "[0,0,9,9]", "[]", "3"] {

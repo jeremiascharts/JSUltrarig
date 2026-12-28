@@ -106,11 +106,14 @@ fn howls(name: &str) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let back: Vec<f32> = BACK.iter().map(|v| f32::from_bits(v.load(Relaxed))).collect();
+    // (as loud as the pedals would hear it)
+    let gain = LINK.gain().max(1.);
+    let back: Vec<f32> = BACK.iter().map(|v| gain * f32::from_bits(v.load(Relaxed))).collect();
     let Some((gain, late)) = echo(&back) else { return Ok(()) };
     Err(format!(
         "«{name}» le devuelve al equipo por el USB lo mismo que el equipo toca, y así se acoplaría: no puede \
-         sonar por ella. (Vuelve a {:.1} dB, {late} muestras después.)",
+         sonar por ella. Apaga eso en el editor de la pedalera («Loopback», o «Grabar también lo que suena») y vuelve a \
+         intentarlo. (Vuelve a {:.1} dB, {late} muestras después.)",
         20. * gain.abs().log10()
     ))
 }

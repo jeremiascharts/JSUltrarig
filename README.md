@@ -17,11 +17,11 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 | Sonido en directo por ASIO | En uso en un Acer con procesador Intel y Windows 11. Con la 1.0.0, las cadenas más cargadas se cortaban allí de vez en cuando. La 1.1.0 calcula lo mismo con menos trabajo ([Velocidad](#velocidad)), y falta oírla en él |
 | Sonido en directo en el Mac | Probado con tarjetas virtuales: lo que sale vuelve con el retardo que la app declara. Falta oírlo con una de verdad |
 | Dentro de un DAW | Plugin VST3 para Windows y Mac, y Audio Unit para Mac ([Dentro de un DAW](#dentro-de-un-daw)). Probado con REAPER en los dos sistemas, y con los validadores pluginval y auval |
-| Una pedalera de verdad como interfaz y botonera | Funciona con pedaleras simuladas, con el firmware de verdad dentro ([Con tu pedalera](#con-tu-pedalera)). Falta probarlo con una real |
+| Una pedalera de verdad como interfaz y botonera | Funciona con pedaleras simuladas: con el UltraRig de verdad dentro, y con lo que se sabe del programa de fábrica ([Con tu pedalera](#con-tu-pedalera)). Falta probarlo con una real |
 | La ventana | En Windows, probada en uno simulado y en uso en ese Acer. En el Mac, probada con macOS 26 y 15, en procesadores de Apple e Intel |
 | Perillas, pantalla, luces, Bluetooth y batería de la pedalera | No existen aquí. Se usa el editor |
 
-**Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo. La app está hecha para macOS desde el 10.13, pero no se ha probado en ninguno anterior al 15. El plugin no se ha abierto en Live, Cubase, Logic ni GarageBand. Ninguna pedalera de verdad ha hecho de interfaz todavía, y de la Cube Baby no se sabe si devuelve por el USB lo que el ordenador toca, que lo impediría.
+**Lo que falta por confirmar.** No se ha comparado con una Tank-G de verdad. En el Acer no se han medido el cálculo, los cortes ni el retardo. La app está hecha para macOS desde el 10.13, pero no se ha probado en ninguno anterior al 15. El plugin está en uso en Live 12, en un Mac, y no se ha abierto en Cubase, Logic ni GarageBand. Ninguna pedalera de verdad ha hecho de interfaz todavía: que se callen y vuelvan a quedar como estaban está probado con pedaleras simuladas.
 
 ## Usarla
 
@@ -46,12 +46,25 @@ La app trae el plugin, y lo instala el botón «Instalar el plugin» de sus Ajus
 
 ### Con tu pedalera
 
-Una Tank-G o una Cube Baby que lleve UltraRig se puede elegir como tarjeta de sonido, conectada por USB. La guitarra entra por ella, el sonido lo hace el ordenador y vuelve a salir por ella. Así, una que no tiene la alpha 15 la toca.
+Una Tank-G o una Cube Baby se puede elegir como tarjeta de sonido, conectada por USB. La guitarra entra por ella, el sonido lo hace el ordenador y vuelve a salir por ella. Así, una que no tiene la alpha 15 la toca.
 
-- **Su sonido queda en pausa y sus botones pasan a ser los de la app.** Cada uno pisa el mismo botón de la pedalera emulada, y lo que hace se programa en el editor de la app.
-- **Vuelve a quedar como estaba** al elegir otra tarjeta o al cerrar la app. Lo que hay que decirle para eso se apunta en el disco antes de cambiarle nada. Así, si algo lo corta, se hace la próxima vez. No se guarda nada en ella.
-- **La Tank-G** tiene en el USB un canal con la guitarra tal como entra, y en el afinador sólo deja salir lo que le manda el ordenador. Se lleva ella sola 18 ms.
-- **La Cube Baby** no tiene ninguna de las dos cosas: la app le apaga los bloques, y la guitarra limpia se oye por debajo. Si además devuelve por el USB lo que el ordenador toca, se acoplaría. La app lo comprueba con medio segundo de ruido suave antes de tocar, y si es así no suena por ella y dice cuánto vuelve.
+**Mientras está con JS UltraRig, su propio sonido queda en pausa,** lleve el programa de fábrica o cualquier versión de UltraRig: no suenan dos presets a la vez. En la app, desde que se elige como tarjeta. En un DAW, mientras haya un plugin abierto, aunque la tarjeta del DAW sea otra.
+
+| | Su sonido | Por debajo se oye | Sus botones |
+|---|---|---|---|
+| Tank-G con UltraRig 15 | Callado entero: en el afinador sólo deja salir lo que le manda el ordenador | Nada | Son los de la app |
+| Cube Baby con UltraRig | Los bloques, apagados | La guitarra limpia. En la app, 18 dB más baja si su versión deja cambiar la ganancia | Son los de la app, si su UltraRig es de finales de diciembre de 2026 o posterior. Con uno anterior siguen siendo los suyos, y el preset que ponen suena hasta que se calla otra vez: de medio segundo a dos |
+| Cube Baby de fábrica | Sus tres efectos, apagados | La guitarra limpia | Siguen siendo los suyos |
+| Tank-G de fábrica | Sin efectos (bypass) | La guitarra limpia | Siguen siendo los suyos. El preset que ponen suena hasta que se calla otra vez: de medio segundo a dos |
+
+- **Vuelve a quedar como estaba** al elegir otra tarjeta, al cerrar la app o al quitar el plugin. Conviene hacerlo antes de desconectarla. Lo que hay que decirle para eso se apunta en el disco antes de cambiarle nada. Así, si algo lo corta, se hace la próxima vez que la vea. Sus presets no se tocan.
+- **Para editar los presets de la pedalera con su editor,** cierra antes la app y el DAW. Mientras la tienen, sus bloques están apagados, y así se guardarían.
+- **Los botones que son de la app** pisan el mismo botón de la pedalera emulada, y lo que hacen se programa en el editor de la app.
+- **Para que la guitarra limpia se note menos,** se puede probar a bajar el volumen de la pedalera y a subir «Entrada» lo mismo.
+- **La Tank-G con UltraRig 15** tiene en el USB un canal con la guitarra tal como entra, que es el que usa la app. Se lleva ella sola 18 ms.
+- **Si devuelve por el USB lo que el ordenador toca, se acoplaría.** La app se lo apaga a las que se dejan. Antes de tocar lo comprueba con medio segundo de ruido suave, y si aun así vuelve, no suena por ella y dice qué hay que apagar en su editor.
+- **La tiene una sola ventana a la vez,** la app o uno de los plugins. Cuando esa se cierra, la coge otro plugin que esté abierto.
+- La Tank-G de fábrica sólo trabaja a 44,1 kHz, y la app para Mac no puede usarla de tarjeta. En un DAW sí se puede.
 - En Windows, la app la tiene para ella sola mientras tanto. No hace falta controlador.
 
 ## Más allá de la pedalera
@@ -121,7 +134,7 @@ Lo que ha cambiado en el motor:
 - **Las pedaleras** suenan juntas en `src/rack.rs`, cada una en su hilo. Un cambio de banco se prepara aparte, mientras la de ahora sigue sonando.
 - **El audio** lo marca la tarjeta. Su aviso (`src/asio.rs`; `src/coreaudio.m` en el Mac, y `src/wasapi.c` con una pedalera en Windows) sólo copia muestras a dos colas sin bloqueos (`src/live.rs`). Un hilo con prioridad de audio ejecuta el firmware en bloques de 64 muestras. No hay deriva ni remuestreo.
 - **El editor** es la página de los paquetes oficiales, servida sin cambios desde el propio ordenador (`src/editor.rs`). Cree estar hablando con un puerto serie USB: al otro lado está el puerto USB emulado de la pedalera (`src/port.rs`).
-- **Una pedalera de verdad** recibe las mismas órdenes que le da su editor (`src/app/real.rs`): por el puerto serie la Tank-G, y en mensajes MIDI largos la Cube Baby (`src/cable.c`, y `src/cable.m` en el Mac). Sus botones se ponen a enviar MIDI, y cada mensaje baja la patilla de ese botón en el chip emulado.
+- **Una pedalera de verdad** recibe las mismas órdenes que le da su editor (`src/app/real.rs`): por el puerto serie la Tank-G, y en mensajes MIDI largos la Cube Baby (`src/cable.c`, y `src/cable.m` en el Mac). Sus botones se ponen a enviar MIDI, y cada mensaje baja la patilla de ese botón en el chip emulado. A una con el programa de fábrica se le habla como su propio editor, y sólo se le escribe lo que olvida al apagarse o lo que después se le devuelve. Cómo estaba queda en un archivo por pedalera, en la carpeta de la app, y quien lo tiene cogido es quien tiene la pedalera.
 - **El plugin** (`plugin/`) es una pieza pequeña: pasa el sonido y muestra la página. Las pedaleras las lleva un programa aparte, el mismo de la app sin su ventana (`--plugin`, en `src/app/daw.rs`), uno por cada plugin. Si se cae, el DAW sigue abierto. Cada bloque va y vuelve por una conexión local, y el plugin espera a que esté: por eso exporta más deprisa que en tiempo real sin perder nada.
 - **La ventana** (`src/window.c`) es WebView2, la pieza de Microsoft que viene con Windows 11. Muestra la página de la app (`src/ui/`), y dentro de ella los editores. En el Mac (`src/window.m`) es WKWebView, la del propio sistema. Si no puede, la app se abre en el navegador.
 - **Los bancos** se guardan mientras se toca, en un archivo nuevo que sustituye al anterior cuando está completo (`src/keep.rs`). Si no se puede (el disco está lleno, otro programa tiene cogido el archivo), se sigue intentando mientras la app esté abierta, aunque la pedalera ya tenga otro banco. Lo que se quita va a una papelera.

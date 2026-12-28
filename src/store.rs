@@ -155,6 +155,10 @@ impl Store {
     pub fn file(&self, name: &str) -> PathBuf {
         self.root.join(name)
     }
+    /// The same, but of the app's, for a project too.
+    pub fn apps(&self, name: &str) -> PathBuf {
+        self.app.join(name)
+    }
 
     /// The versions installed, the newest first.
     pub fn versions(&self) -> Vec<String> {

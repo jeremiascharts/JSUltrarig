@@ -108,26 +108,38 @@ Cuando actualices la app, vuelve a Ajustes y pulsa «Actualizar el plugin». Par
 
 TU PEDALERA COMO INTERFAZ Y BOTONERA
 
-Una Tank-G o una Cube Baby que lleve UltraRig puede ser la tarjeta de sonido. La guitarra se enchufa a
-ella, el sonido lo hace el ordenador, y vuelve a salir por la pedalera. Así, una pequeña toca UltraRig 15.
+Una Tank-G o una Cube Baby puede ser la tarjeta de sonido. La guitarra se enchufa a ella, el sonido lo
+hace el ordenador, y vuelve a salir por la pedalera. Así, una pequeña toca UltraRig 15.
 
 1. Conéctala por USB. Cierra su editor, si está abierto: sólo un programa puede hablar con ella.
 2. En la app, Ajustes, «Tarjeta de sonido», elige la que dice «(tu pedalera)».
 
-Desde ahí su sonido está en pausa y sus botones son los de la app: cada uno pisa el mismo botón de la
-pedalera de la app, o de todas si hay varias. Lo que hacen se programa en el editor de la app, como
-siempre. La Cube Baby tiene tres: A, B y C.
+Desde ahí su propio sonido está en pausa, lleve el programa de fábrica o cualquier UltraRig: el preset que
+se oye es el de la app. Al elegir otra tarjeta, o al cerrar la app, la pedalera vuelve a quedar como
+estaba: hazlo antes de desconectarla. Si algo lo corta (la desenchufas, se apaga el ordenador), la app lo
+recuerda y lo hace la próxima vez que la vea. Sus presets no se tocan.
 
-Al elegir otra tarjeta, o al cerrar la app, la pedalera vuelve a quedar como estaba. Si algo lo corta
-antes (la desenchufas, se apaga el ordenador), la app lo recuerda y lo hace la próxima vez que la vea.
+En tu DAW, el plugin hace lo mismo. Mientras haya un «JS UltraRig» abierto, la pedalera que esté conectada
+está callada, aunque el DAW use otra tarjeta. Al quitar el plugin o cerrar el DAW, vuelve. Los Ajustes del
+plugin dicen cómo está.
 
-- Su pantalla y sus luces no siguen a la app. La de la Tank-G se queda en el afinador: así es como calla.
+- Con UltraRig en la pedalera, sus botones son los de la app: cada uno pisa el mismo botón de la pedalera
+  de la app, o de todas si hay varias. Lo que hacen se programa en el editor de la app, como siempre. La
+  Cube Baby tiene tres: A, B y C, y necesitan un UltraRig de finales de diciembre de 2026 o posterior. Con
+  uno anterior siguen siendo los suyos: si los pisas, su preset se oye un momento y se calla otra vez.
+- Con el programa de fábrica, sus botones siguen siendo los suyos: no los pises, o volverás a oír sus
+  efectos. A la Tank-G se le quitan otra vez enseguida. A la Cube Baby, no: si se oye alguno, apaga
+  las tres luces.
+- La Cube Baby, y la Tank-G de fábrica, no pueden callar tu guitarra: por debajo de la app se oye limpia.
+  Para que se note menos, prueba a bajar el volumen de la pedalera y a subir «Entrada» lo mismo.
+- Para editar los presets de la pedalera con su editor, cierra antes la app y tu DAW. Mientras la tienen,
+  sus bloques están apagados, y así se guardarían.
+- Si la app dice que «se acoplaría», la pedalera le devuelve por el USB lo mismo que el ordenador toca. La
+  app dice qué hay que apagar en su editor.
+- Su pantalla y sus luces no siguen a la app. La de la Tank-G con UltraRig se queda en el afinador: así es
+  como calla.
 - Tarda más que una tarjeta de sonido. Una Tank-G se lleva ella sola 18 ms. Ajustes dice el total.
-- La Cube Baby no puede callar tu guitarra: por debajo de la app se oye limpia. Sus botones necesitan un
-  UltraRig de finales de diciembre de 2026 o posterior.
-- Si la app dice que «se acoplaría», la pedalera le devuelve por el USB lo mismo que el ordenador toca. No
-  puede sonar por ella, y queda como estaba.
-- Sin UltraRig, una pedalera sirve sólo de tarjeta: los efectos se los quitas tú.
+- La Tank-G de fábrica trabaja a 44,1 kHz, y la app para Mac no puede usarla de tarjeta. En un DAW, sí.
 
 ¿Quieres sólo sus botones, con otra tarjeta? Haz que envíen MIDI desde el editor de la pedalera, y elígela
 en «Controlador MIDI».

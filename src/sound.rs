@@ -154,7 +154,7 @@ pub mod asio {
     use super::card as its;
     #[cfg(target_os = "macos")]
     fn looked_at() -> bool {
-        std::env::args_os().len() > 1
+        std::env::args_os().nth(1).is_some_and(|what| what != "--plugin")
     }
 
     const NAME: &str = "Guitarra de prueba";

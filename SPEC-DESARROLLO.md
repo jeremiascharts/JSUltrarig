@@ -88,13 +88,16 @@ Actualización del 28 de diciembre de 2026, con la 1.4.0 como referencia. El est
 
 ### Una pedalera de verdad como tarjeta
 
-- **Elegirla como tarjeta es el modo.** No hay botón aparte: `take_pedal` la prepara antes de abrirla y `give_back` la deja como estaba al cerrarla, siempre en el hilo del sonido (`src/app/real.rs`).
-- **Primero se apunta en el disco cómo dejarla, y después se le cambia algo** (`back`, en `ajustes.json`). Tras un corte puede seguir como interfaz o haberse apagado y vuelto a encender: cada cosa se mira como esté entonces. No se le manda `GSAVE` ni `PSAVE` nunca.
-- **La Tank-G** da la guitarra tal como entra por el segundo canal del USB (`USBA dry 1`), y con el afinador puesto (`TUNER 1 1`) sólo sale lo que le llega del ordenador. Sin eso, los dos canales llevan lo que suena, también lo del ordenador.
+- **Elegirla como tarjeta es el modo.** No hay botón aparte: `take_pedal` la prepara antes de abrirla y `give_back` la deja como estaba al cerrarla, siempre en el hilo del sonido (`src/app/real.rs`). En un DAW la tarjeta es suya, así que el plugin busca cada segundo si hay una pedalera (`follow`) y la tiene mientras esté abierto. Ahí no le toca la ganancia, porque la guitarra puede entrar por otra tarjeta.
+- **Se la reconoce por su fabricante** (`3654` o `301A`), no por el nombre. La Cube Baby se llama «USB2.0 Device» lleve lo que lleve, y su puerto MIDI, igual que su tarjeta.
+- **Primero se apunta en el disco cómo dejarla, y después se le cambia algo** (`datos/pedalera ….txt`, una por tarjeta). Quien tiene ese archivo cogido es quien tiene la pedalera: la app o uno de los plugins. Un corte puede dejarla a medias, entera como interfaz o recién encendida: cada cosa se mira como esté entonces, y si ya dice lo que se le iba a decir, vale lo que estaba apuntado. No se le manda `GSAVE` ni `PSAVE` nunca.
+- **La Tank-G** da la guitarra tal como entra por el segundo canal del USB (`USBA dry 1`), y con el afinador puesto (`TUNER 1 1`) sólo sale lo que le llega del ordenador. Sin eso, los dos canales llevan lo que suena, y ahí entra también lo que toca el ordenador, si no se le quita (`USBA loop 0`).
 - **La Cube Baby** no conoce esas órdenes. Se le apagan los bloques uno a uno (`FXE`, y `AMP`), y como sus ajustes se guardan solos, devolverlos es imprescindible. No se sabe si su USB devuelve lo que toca el ordenador: por eso el ruido de prueba (`howls`, en `src/card.rs`).
+- **Con el programa de fábrica** no hay consola. Se le habla como su propio editor: `is`, `read` y `write` (`packed`). Sólo se escribe donde olvida al apagarse, o donde después se le devuelve, y la lista de esos sitios está en el código: en los demás guarda sus presets y su programa. Entre dos escrituras, 50 ms, o se cuelga. A la Cube se le apagan los tres efectos en la copia que suena, y la Tank-G pasa a bypass.
+- **Una con sus propios botones vuelve a sonar al pisarlos.** `hush` se lo pregunta dos veces por segundo y la calla otra vez, apuntando el preset nuevo. La Cube de fábrica no sabe decirlo. A una Cube con los botones puestos para la app sólo se le pregunta si sigue ahí: si suena, es que alguien la está editando.
 - **La consola de la Cube Baby es su puerto MIDI.** Cada línea va en un mensaje largo, con los bytes repartidos de siete en siete bits y una suma al final. En Windows ese puerto es para un solo programa.
 - **Los botones** envían un control cada uno (102 a 105), y bajan la patilla de ese botón en el chip emulado. Así, el firmware distingue por sí mismo un toque de una pulsación larga. Entre dos cambios pasan al menos 20 ms, o no los vería.
-- **En el Mac, Core MIDI le cuenta los aparatos nuevos al hilo que lo usó primero.** Si no es el de la ventana, el programa no se entera nunca de lo que se enchufe después. Por eso el cable espera a `window_listens`.
+- **En el Mac, Core MIDI le cuenta los aparatos nuevos al hilo que lo usó primero, y sólo si escucha.** En la app es el de la ventana, y por eso el cable espera a `window_listens`. En el plugin es el de `follow`, que descansa escuchando (`rest`).
 
 ## Estructura
 

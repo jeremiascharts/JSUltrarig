@@ -10,7 +10,7 @@
 #include <termios.h>
 
 enum { SERIAL = 1, HEARS = 2, SPEAKS = 4, BUSY = 8 };   // `Cable::open`
-enum { TANK = 0x3654 };                                 // its maker's number
+enum { TANK = 0x3654, CUBE = 0x301a };                  // their makers' numbers
 
 void cable_midi(const uint8_t *bytes, size_t n);        // whatever comes by MIDI, from any thread
 extern BOOL window_listens;
@@ -20,11 +20,15 @@ static MIDIClientRef client;
 static MIDIPortRef in, out;
 static MIDIEndpointRef from, to;
 
+/// By its maker: a Cube Baby says nothing of UltraRig in its name. (Or by its name, if it isn't by USB.)
 static BOOL its(MIDIEndpointRef e)
 {
     CFStringRef name = NULL;
-    SInt32 gone = 0;
+    SInt32 gone = 0, by = 0;
     MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &gone);
+    MIDIObjectGetIntegerProperty(e, CFSTR("USBVendorProduct"), &by);
+    if (!gone && (by >> 16 == TANK || by >> 16 == CUBE))
+        return YES;
     if (gone || MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name) != noErr || !name)
         return NO;
     return [(__bridge_transfer NSString *)name rangeOfString:@"ultrarig" options:NSCaseInsensitiveSearch].length != 0;

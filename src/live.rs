@@ -399,6 +399,11 @@ impl Link {
         set(&self.boost, 10f32.powf(db / 20.));
     }
 
+    /// How many times what goes in is made.
+    pub fn gain(&self) -> f32 {
+        get(&self.boost)
+    }
+
     /// What comes out, in dB, 0 at most. From `SILENT` down, nothing at all.
     pub fn set_volume(&self, db: f32) {
         let gain = 10f32.powf(db.min(0.) / 20.);

@@ -13,8 +13,10 @@
 
 enum { SERIAL = 1, HEARS = 2, SPEAKS = 4, BUSY = 8 };   // `Cable::open`
 enum { ROOMS = 4, BYTES = 1024 };
+enum { PATH = DRV_RESERVED + 12 };      // DRV_QUERYDEVICEINTERFACE, which is only in the kit for drivers
 
 void cable_midi(const uint8_t *bytes, size_t n);        // whatever comes by MIDI, from any thread
+void card_pedal(char *out, size_t cap);
 
 static const GUID PORTS = {0x86e0d1e0, 0x8089, 0x11d0, {0x9c, 0xe4, 0x08, 0x00, 0x3e, 0x30, 0x1f, 0x73}};
 static HANDLE port = INVALID_HANDLE_VALUE;
@@ -31,13 +33,20 @@ static BOOL has(const WCHAR *text, const WCHAR *what)
     return FALSE;
 }
 
+// Whether a MIDI port is the pedal's: by its maker, as its card is known, or by its name, which is its card's. (A
+// Cube Baby says nothing of UltraRig in its name, and the newest Windows nothing of the maker in the path.)
+static BOOL its(const WCHAR *path, const WCHAR *name, const WCHAR *card)
+{
+    return has(path, L"vid_3654") || has(path, L"vid_301a") || has(name, L"ultrarig") || (*card && has(name, card));
+}
+
 static void CALLBACK heard(HMIDIIN from, UINT what, DWORD_PTR nothing, DWORD_PTR a, DWORD_PTR b)
 {
     (void)nothing, (void)b;
     if (what == MIM_DATA) {
         const uint8_t m[] = {a & 0xff, a >> 8 & 0xff, a >> 16 & 0xff};
         cable_midi(m, sizeof m);
-    } else if (what == MIM_LONGDATA && in) {    // (none: it is being closed, and gives them back)
+    } else if ((what == MIM_LONGDATA || what == MIM_LONGERROR) && in) {     // (none: it is being closed, and gives them back)
         cable_midi((const uint8_t *)((MIDIHDR *)a)->lpData, ((MIDIHDR *)a)->dwBytesRecorded);
         midiInAddBuffer(from, (MIDIHDR *)a, sizeof(MIDIHDR));
     }
@@ -95,11 +104,19 @@ void cable_close(void)
 
 int cable_open(void)
 {
+    char called[256];
+    WCHAR name[256] = L"", path[512];
     cable_close();
     int is = serial();
+    card_pedal(called, sizeof called);
+    MultiByteToWideChar(CP_UTF8, 0, called, -1, name, 256);
+    const WCHAR *card = name + wcsspn(name, L"0123456789");     // (without the number of «2- USB2.0 Device»)
+    card = card > name && !wcsncmp(card, L"- ", 2) ? card + 2 : name;
     for (UINT i = 0, n = midiInGetNumDevs(); i < n && !in; i++) {
         MIDIINCAPSW c;
-        if (midiInGetDevCapsW(i, &c, sizeof c) || !has(c.szPname, L"ultrarig"))
+        *path = 0;
+        midiInMessage((HMIDIIN)(UINT_PTR)i, PATH, (DWORD_PTR)path, sizeof path);
+        if (midiInGetDevCapsW(i, &c, sizeof c) || !its(path, c.szPname, card))
             continue;
         if (midiInOpen(&in, i, (DWORD_PTR)heard, 0, CALLBACK_FUNCTION)) {
             in = NULL;
@@ -108,8 +125,14 @@ int cable_open(void)
     }
     for (UINT i = 0, n = midiOutGetNumDevs(); i < n && !out; i++) {
         MIDIOUTCAPSW c;
-        if (!midiOutGetDevCapsW(i, &c, sizeof c) && has(c.szPname, L"ultrarig") && midiOutOpen(&out, i, 0, 0, CALLBACK_NULL))
+        *path = 0;
+        midiOutMessage((HMIDIOUT)(UINT_PTR)i, PATH, (DWORD_PTR)path, sizeof path);
+        if (midiOutGetDevCapsW(i, &c, sizeof c) || !its(path, c.szPname, card))
+            continue;
+        if (midiOutOpen(&out, i, 0, 0, CALLBACK_NULL)) {
             out = NULL;
+            is |= is & SERIAL ? 0 : BUSY;       // (one with a serial port isn't told anything by this one)
+        }
     }
     if (in) {
         for (int i = 0; i < ROOMS; i++) {

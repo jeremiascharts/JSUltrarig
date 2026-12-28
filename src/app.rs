@@ -315,6 +315,9 @@ impl App {
         *lock(&app.janitor) = Some(thread("pedaleras").spawn(move || app.janitor(news)).map_err(cant)?);
         *lock(&app.sound) = Some(thread("tarjeta").spawn(|| app.play()).map_err(cant)?);
         thread("vigía").spawn(|| app.watch()).map_err(cant)?;
+        if app.line.is_some() {
+            thread("pedalera").spawn(|| app.follow()).map_err(cant)?;
+        }
         app.log(&format!("JS UltraRig {}. {}", env!("CARGO_PKG_VERSION"), system::processor()));
         app.forget_uploads(); // (of a time that was cut short)
         app.first_pedals();
@@ -435,7 +438,7 @@ impl App {
                 "buffer" => choice.buffer = index()?,
                 "gain" => {
                     s.settings.gain = settings::within(v, &settings::GAIN).ok_or_else(bad)?;
-                    LINK.set_gain(s.settings.gain as f32);
+                    LINK.set_gain((s.settings.gain + s.real.gain) as f32);
                 }
                 "volume" => {
                     s.settings.volume = settings::within(v, &settings::VOLUME).ok_or_else(bad)?;
@@ -485,7 +488,7 @@ impl App {
     /// The input that was chosen, by its name. (Not a pedal's while it is played through: `real` has it.)
     pub fn midi_name(&self) -> String {
         let s = self.lock();
-        let its = s.through_pedal() && real::is_its(&s.settings.midi);
+        let its = s.through_pedal() && real::is_its(&s.settings.midi, &s.pedal);
         if its { String::new() } else { s.settings.midi.clone() }
     }
 
@@ -595,7 +598,7 @@ impl App {
         } else {
             &s.real.text
         };
-        let midis = s.midis.iter().filter(|m| !(s.through_pedal() && real::is_its(m)));
+        let midis = s.midis.iter().filter(|m| !(s.through_pedal() && real::is_its(m, &s.pedal)));
         let (state, text) = match &s.now {
             Now::Off if self.line.is_some() => (
                 "off",
@@ -732,6 +735,7 @@ impl App {
                 self.give_back();
             }
             tried = left;
+            self.hush();
             if still {
                 self.save();
             }

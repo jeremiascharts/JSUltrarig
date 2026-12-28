@@ -452,6 +452,7 @@ function renderSheet() {
   for (const id of ["input", "output", "buffer"]) $(id).disabled = !s.card || id === "input" && s.card === s.pedal;
   $("sound-error").textContent = s.text;
   $("sound-error").hidden = !s.text;
+  if (state.daw) $("in-daw").before($("of-pedal"));
   $("of-pedal").textContent = s.of_pedal;
   $("of-pedal").hidden = !s.of_pedal;
   $("retry").hidden = s.state !== "error" && s.cards.length > 0;
