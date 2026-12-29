@@ -211,7 +211,7 @@ python3 tests/app.py target/release/js-ultrarig-virtual PAQUETES
 ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig::
 ```
 
-Pasan las 333 pruebas del motor (335 en x86-64), las 97 de la app, las 2 del plugin, las 12 de la app entera y las 14 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
+Pasan las 333 pruebas del motor (335 en x86-64), las 114 de la app, las 2 del plugin, las 14 de la app entera y las 7 con el firmware de verdad (alpha 15). [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.
 
 ### Paquetes verificados
 
