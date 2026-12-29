@@ -74,6 +74,8 @@ struct Shared {
     params: [AtomicU32; 10],
     /// What the project shows of each one.
     shown: [AtomicU32; 10],
+    /// The scene is one that the project asked for, not one that the program moved to.
+    own_scene: AtomicBool,
     page: Mutex<Page>,
     /// It leaves when this is closed.
     pipe: Mutex<Option<ChildStdin>>,
@@ -228,9 +230,14 @@ impl Shared {
         let (Some(it), Some(most)) = (self.params.get(id), MOST_OF.get(id)) else { return };
         let value = value.min(*most);
         self.shown[id].store(value, Relaxed);
+        // shortcut: a value that it has, from the program too, is nothing new and takes no command. Compare with the
+        // last one that the project set, once it is known that Live gives nothing back after `kParamValuesChanged`.
         let set = it.fetch_update(Relaxed, Relaxed, |was| (was & !NEW != value).then_some(value | NEW));
-        // (another preset has other scenes: the one the project has is asked for again)
-        if id == 0 && value > 0 && set.is_ok() && self.params[1].load(Relaxed) & !NEW > 0 {
+        if id == 1 && set.is_ok() {
+            self.own_scene.store(value > 0, Relaxed);
+        }
+        // (another preset has other scenes: the one the project asked for is asked for again)
+        if id == 0 && value > 0 && set.is_ok() && self.own_scene.load(Relaxed) {
             self.params[1].fetch_or(NEW, Relaxed);
         }
     }
@@ -253,6 +260,9 @@ impl Shared {
             }
             let follows = |now: u32| (now & NEW == 0 && now != is && (id > 1 || now > 0)).then_some(is);
             if self.params[id].fetch_update(Relaxed, Relaxed, follows).is_ok() {
+                if id == 1 {
+                    self.own_scene.store(false, Relaxed); // (another preset opens on its own again)
+                }
                 self.shown[id].store(is, Relaxed);
                 self.news.fetch_or(PARAMS, Relaxed);
             }
@@ -325,24 +335,28 @@ impl Engine {
         let values: [u8; 10] = std::array::from_fn(|id| self.shared.shown[id].load(Relaxed) as u8);
         // (with nothing kept, 1.6 would take them for that)
         if !kept.is_empty() && values != [0; 10] {
-            state.extend(values.iter().chain(MARK));
+            state.extend(values);
+            state.push(self.shared.own_scene.load(Relaxed).into());
+            state.extend(MARK);
         }
         state
     }
 
     fn set_state(&self, state: &[u8]) -> bool {
         let Some((delay, kept)) = state.split_first_chunk() else { return false };
-        let (kept, values) = match kept.strip_suffix(MARK).and_then(|k| k.split_last_chunk::<10>()) {
+        // (the ten values, and whether the scene is the project's)
+        let (kept, values) = match kept.strip_suffix(MARK).and_then(|k| k.split_last_chunk::<11>()) {
             Some((kept, values)) => (kept, *values),
-            None => (kept, [0; 10]),
+            None => (kept, [0; 11]),
         };
         // (hosts give back what they have just been given)
         let back = self.shared.same.load(Relaxed) && *lock(&self.shared.kept) == kept;
         // (one that isn't the same goes first: what it says as it goes would move them)
         let worked = !back && self.stop();
         // (nothing of this is for the program: what it keeps says where it is)
-        for (id, value) in values.into_iter().enumerate() {
-            let value = u32::from(value).min(MOST_OF[id]);
+        self.shared.own_scene.store(values[10] > 0, Relaxed);
+        for (id, (value, most)) in values.into_iter().zip(MOST_OF).enumerate() {
+            let value = u32::from(value).min(most);
             self.shared.shown[id].store(value, Relaxed);
             // (given back, what is still to be told stays so)
             let _ = self.shared.params[id]
@@ -735,6 +749,9 @@ mod tests {
         play();
         e.shared.ask(1, 4); // (a value that it has from the program is nothing new either)
         play();
+        // a scene that the program moved to isn't asked for in another preset
+        e.shared.ask(0, 8);
+        play();
         // the state has them after what the program keeps; given back, it changes nothing, and what was set and
         // not yet told still goes
         *lock(&e.shared.kept) = b"kept".to_vec();
@@ -742,7 +759,7 @@ mod tests {
         let state = e.state();
         assert!(state.starts_with(&[&PEDAL.to_le_bytes()[..], b"kept"].concat()) && state.ends_with(MARK));
         assert!(e.set_state(&state));
-        assert_eq!(shown(), [7, 3, 0, 1]);
+        assert_eq!(shown(), [8, 3, 0, 1]);
         play();
         // that of another project, without them, begins with them all, and what was to be told goes to waste
         e.shared.ask(0, 1);
@@ -752,14 +769,18 @@ mod tests {
         // restoring one with them tells nothing, and they are shown
         assert!(e.set_state(&state));
         play();
-        assert_eq!(shown(), [7, 3, 0, 1]);
+        assert_eq!(shown(), [8, 3, 0, 1]);
+        // (and the scene is still the project's)
+        e.shared.ask(0, 2);
+        play();
         // and with nothing kept there are none: 1.6 would take them for what the program keeps
         lock(&e.shared.kept).clear();
         assert_eq!(e.state(), PEDAL.to_le_bytes());
         drop(e);
         // (which, and its value)
         let word = |id: u32, value: u32| id << 8 | value;
-        let all = [word(0, 5), word(1, 2), word(2, 0), word(3, 1), word(0, 6), word(1, 2), word(1, 3)];
+        let all = [(0, 5), (1, 2), (2, 0), (3, 1), (0, 6), (1, 2), (0, 8), (1, 3), (0, 2), (1, 3)];
+        let all = all.map(|(id, value)| word(id, value));
         assert_eq!(program.join().unwrap(), all);
     }
 }

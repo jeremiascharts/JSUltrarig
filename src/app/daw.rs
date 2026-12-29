@@ -503,7 +503,7 @@ mod tests {
         let (two, set) = project("b", &kept);
         assert_eq!((set, ["Uno", "Dos", "Tres"].map(|b| has(&two, b))), (own.clone(), [1, 9, 5]));
         // (the plugin adds its parameters after it, and 1.6 gives the program all of it: it is read all the same)
-        assert_eq!(project("t", &[&kept[..], b"\x03\0\0\0\0\0\0\0\0\0JSURPAR\x01"].concat()).1, own);
+        assert_eq!(project("t", &[&kept[..], b"\x03\0\0\0\0\0\0\0\0\0\0JSURPAR\x01"].concat()).1, own);
         // with a version that this computer doesn't have, the one it has
         own.version = "alpha16".into();
         std::fs::create_dir_all(one.banks_folder("alpha16")).unwrap();

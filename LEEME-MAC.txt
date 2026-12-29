@@ -143,6 +143,8 @@ VST3 (Cubase, Reaper, Live y los demás). Es el mismo UltraRig, como un efecto m
 - Lo que el DAW active o apague de una captura no se guarda: si tocas su interruptor, mandas tú. Al
   cambiar de preset hay un silencio muy corto, y lo que no hayas guardado del anterior se pierde: pon el
   cambio un poco antes.
+- Si el DAW pide lo que el parámetro ya muestra (una captura que ya sonaba, por ejemplo), no cuenta
+  como un cambio suyo. Para que mande, pon antes otro valor: «Apagada» y después «Activa».
 - Lo que cambies en la ventana del plugin se ve en esos parámetros, pero no se graba como
   automatización. El MIDI de la pista no llega al plugin.
 
