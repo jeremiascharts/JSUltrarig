@@ -11,10 +11,12 @@ use std::{
     sync::mpsc::RecvTimeoutError::Timeout,
 };
 
-/// What a project keeps begins with this, or with the second once it has what 1.5 doesn't know of (it
-/// says then that it can't read it, and doesn't touch it). And it isn't more than this once it is read.
+/// What a project keeps begins with this, or with one of the others once it has what an older app doesn't know of
+/// (1.5 knows no second, nor 1.6 a third: they say then that they can't read it, and don't touch it). And it isn't
+/// more than this once it is read.
 const KEPT: &[u8; 8] = b"JSURDAW\x01";
 const NEWER: &[u8; 8] = b"JSURDAW\x02";
+const NEWEST: &[u8; 8] = b"JSURDAW\x03";
 const MOST_KEPT: usize = 64 << 20;
 /// What the name of a part that is a capture's file begins with. (No bank's name has a slash.)
 const CAPTURE: &str = "nam/";
@@ -123,7 +125,11 @@ fn pack(set: &Settings, mine: &Store, app: &Store, played: &[String]) -> Vec<u8>
         return Vec::new(); // (it would never be read back)
     }
     let newer = set.pedals.len() > 8 || set.pedals.iter().any(|p| p.chain || !p.nam.is_empty());
-    [if newer { NEWER } else { KEPT }, &deflate::compress_to_vec(&all, 6)[..]].concat()
+    let follows = |p: &settings::Left| {
+        p.follow || p.gate != Default::default() || p.nam.iter().any(|n| !n.set.banks.is_empty())
+    };
+    let head = if set.pedals.iter().any(follows) { NEWEST } else if newer { NEWER } else { KEPT };
+    [head, &deflate::compress_to_vec(&all, 6)[..]].concat()
 }
 
 /// Leaves in `mine` what the project had kept, or the app's settings if this is the first time.
@@ -132,7 +138,7 @@ fn unpack(kept: &[u8], app: &Store, mine: &Store) -> Result<(), String> {
     let all = match kept {
         [] => Vec::new(),
         // (without going on: the next time that it is kept, it would be lost)
-        _ => kept.strip_prefix(KEPT).or_else(|| kept.strip_prefix(NEWER)).and_then(read).ok_or(
+        _ => [KEPT, NEWER, NEWEST].iter().find_map(|head| kept.strip_prefix(*head)).and_then(read).ok_or(
             "Lo que guardaba este proyecto está dañado, o es de una versión más nueva de JS UltraRig.",
         )?,
     };
@@ -291,7 +297,8 @@ mod tests {
     use crate::{
         firmware::{tests::synthetic, TOP},
         keep::{tests::Dir, Memory},
-        settings::{Left, Nam},
+        nam,
+        settings::{Left, Nam, PerPreset},
     };
 
     #[test]
@@ -307,7 +314,7 @@ mod tests {
         for (bank, with) in [("Uno", 1), ("Dos", 2), ("Tres", 3)] {
             app.create("alpha15", bank, &memory(with)).unwrap();
         }
-        let left = Left { bank: "Uno".into(), level: 0, pan: 0, late: 0, at: [7, 1], chain: false, nam: vec![] };
+        let left = Left { bank: "Uno".into(), at: [7, 1], ..Default::default() };
         let set = Settings { version: "alpha15".into(), gain: 3, pedals: vec![left], ..Default::default() };
         std::fs::write(app.file(SETTINGS), set.file()).unwrap();
 
@@ -341,19 +348,34 @@ mod tests {
         assert_eq!((set.version, has(&three, "Uno"), has(&three, "Dos")), ("alpha15".into(), 1, 5));
         // what can't be read isn't taken for nothing; nor is there anything to keep without its banks
         let four = Store::project(dir.0.join("d"), dir.0.join("app"));
-        assert!(unpack(&kept[..kept.len() - 9], &app, &four).is_err() && unpack(b"JSURDAW\x03x", &app, &four).is_err());
+        assert!(unpack(&kept[..kept.len() - 9], &app, &four).is_err() && unpack(b"JSURDAW\x04x", &app, &four).is_err());
         // a capture goes with the project, and it is its own there
         own.version = "alpha15".into();
         app.add_nam("Plexi.nam", b"una captura").unwrap();
         // (in a project, another one of that name doesn't take the app's place)
         assert_eq!(one.add_nam("Plexi.nam", b"otra").unwrap(), "Plexi 2.nam");
         assert_eq!(one.add_nam("Plexi.nam", b"una captura").unwrap(), "Plexi.nam");
-        own.pedals[0].nam = vec![Nam { file: "Plexi.nam".into(), on: true, input: 0, output: -3 }];
+        let set = PerPreset { base: nam::Set { on: true, input: 0, output: -3 }, ..Default::default() };
+        own.pedals[0].nam = vec![Nam { file: "Plexi.nam".into(), set }];
         let kept = pack(&own, &one, &app, &[]);
         assert!(kept.starts_with(NEWER));
         std::fs::remove_file(app.nam("Plexi.nam")).unwrap();
         let (five, set) = project("e", &kept);
         assert_eq!((set.pedals, std::fs::read(five.nam("Plexi.nam")).unwrap()), (own.pedals.clone(), b"una captura".to_vec()));
+        // what follows the presets begins so that 1.6 doesn't take it for its own, and comes back
+        own.pedals[0].follow = true;
+        own.pedals[0].gate.put(true, "Uno", [7, 1], nam::Gate { on: true, db: -50 });
+        own.pedals[0].nam[0].set.put(true, "Uno", [7, 1], nam::Set { on: false, input: 3, output: 0 });
+        let kept = pack(&own, &five, &app, &[]);
+        assert!(kept.starts_with(NEWEST));
+        assert_eq!(project("g", &kept).1.pedals, own.pedals);
+        // and what 1.6 kept is read, with nothing that follows
+        let old = br#"{"version":"alpha15","pedals":[{"bank":"Uno","at":[2,0],"nam":[{"file":"Plexi.nam","out":-3}]}]}"#;
+        let parts = [&(old.len() as u32).to_le_bytes()[..], old].concat();
+        let (_, set) = project("f", &[NEWER, &deflate::compress_to_vec(&parts, 6)[..]].concat());
+        let pedal = &set.pedals[0];
+        let output = pedal.nam[0].set.base.output;
+        assert_eq!((pedal.at, pedal.follow, &pedal.gate, output), ([2, 0], false, &PerPreset::default(), -3));
         // one that was playing and isn't there: nothing, and the plugin keeps what it had
         std::fs::remove_file(five.nam("Plexi.nam")).unwrap();
         assert!(pack(&own, &five, &app, &["Plexi.nam".into()]).is_empty());

@@ -11,6 +11,13 @@ use std::{
 const MOST: usize = 1 << 20;
 /// What is looked at of a line of its console.
 const LINE: usize = 1 << 10;
+/// Blocks of 1 s that nobody has to talk to a followed pedal for the program to ask where it is, and of 100 ms
+/// between two of its questions.
+const SILENT: u32 = 750;
+const ASK: u32 = 75;
+/// An editor in sight has the pedal push its levels, at least every 2 s: for this long after the last one it is
+/// taken to be there.
+const PUSHING: u32 = 2250;
 
 /// What the computer tells the pedal.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +25,8 @@ pub enum Say {
     /// A program opens the console, or closes it.
     Open(bool),
     Bytes(Vec<u8>),
+    /// `LVL`, that the program asks by itself. (Not `Bytes`: the sound's thread can't ask for memory.)
+    Where,
     /// One whole message.
     Midi(Vec<u8>),
     /// Somebody steps on a footswitch (0: A), or takes the foot off it.
@@ -51,6 +60,14 @@ struct State {
     at: Option<At>,
     /// When somebody last told it something.
     told: Option<Instant>,
+    /// The program asks where it is while nobody else does.
+    follow: bool,
+    /// What it was last told: to open its console or close it, and whether it was left in the middle of a line.
+    open: bool,
+    partial: bool,
+    /// Blocks since it was last told something, and since it last pushed its levels.
+    quiet: u32,
+    pushed: u32,
 }
 
 /// Its preset and its scene, from 0. Below that, none.
@@ -86,6 +103,11 @@ impl Port {
                 line: Vec::new(),
                 at: None,
                 told: None,
+                follow: false,
+                open: false,
+                partial: false,
+                quiet: 0,
+                pushed: PUSHING,
             }),
             news: Condvar::new(),
         }
@@ -108,12 +130,18 @@ impl Port {
         s.from.clear();
         s.line.clear();
         s.at = None;
+        (s.open, s.partial, s.quiet, s.pushed) = (false, false, 0, PUSHING);
         self.news.notify_all();
     }
 
-    /// Where the pedal is, once its editor has asked for it.
+    /// Where the pedal is, once somebody has asked it.
     pub fn at(&self) -> Option<At> {
         self.lock().at
+    }
+
+    /// Whether the program asks where it is while its editor doesn't.
+    pub fn follow(&self, on: bool) {
+        self.lock().follow = on;
     }
 
     /// Somebody has told it something in this time: its editor, that is in sight, or a controller.
@@ -288,28 +316,61 @@ impl Port {
     }
 
     /// The pedal's side, once per block: takes what is for it and leaves what it said. Somebody
-    /// else at it: the next block will do.
-    pub fn exchange(&self, pedal: &mut impl Device) {
+    /// else at it: the next block will do. True: a followed pedal is somewhere else than it was.
+    pub fn exchange(&self, pedal: &mut impl Device) -> bool {
         let mut s = match self.state.try_lock() {
             Ok(s) => s,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
+            Err(TryLockError::WouldBlock) => return false,
         };
         while let Some(say) = s.to.pop_front() {
+            match &say {
+                // (it forgets what it had of a line, and closed it pushes nothing)
+                Say::Open(open) => {
+                    (s.open, s.partial, s.quiet) = (*open, false, 0);
+                    s.pushed = if *open { s.pushed } else { PUSHING };
+                }
+                Say::Bytes(b) => {
+                    if let Some(&last) = b.last() {
+                        (s.partial, s.quiet) = (last != b'\n', 0);
+                    }
+                }
+                _ => {}
+            }
             pedal.hear(say);
         }
         s.waiting = 0;
+        (s.quiet, s.pushed) = (s.quiet.saturating_add(1), s.pushed.saturating_add(1));
+        // In sight, its editor asks where it is, or has the pedal push its levels and asks when something changes.
+        // Out of it, or with none, the program asks. (What is answered is left among the rest, for whoever has the
+        // console: a page that is hidden asks nothing, and drops a line that it isn't waiting for.)
+        if s.follow && s.quiet >= SILENT && s.pushed >= PUSHING && !s.partial {
+            s.quiet = SILENT - ASK;
+            if !s.open {
+                s.open = true;
+                pedal.hear(Say::Open(true));
+            }
+            pedal.hear(Say::Where);
+        } else if !s.follow && s.open && s.user == 0 {
+            s.open = false;
+            pedal.hear(Say::Open(false));
+        }
         let had = s.from.len();
         pedal.said(&mut s.from);
-        let State { from, line, at, .. } = &mut *s;
+        let State { from, line, at, pushed, .. } = &mut *s;
+        let was = *at;
         for b in &from[had..] {
             if *b == b'\n' {
                 *at = place(line).or(*at);
+                if line.starts_with(b"@L ") {
+                    *pushed = 0;
+                }
                 line.clear();
             } else if line.len() < LINE {
                 line.push(*b);
             }
         }
+        let moved = s.follow && s.at != was;
         if s.user == 0 || s.from.len() > MOST {
             // (more than is kept: whoever is cut can't go on from before it)
             s.gave += s.from.len();
@@ -318,6 +379,7 @@ impl Port {
         } else if s.from.len() > had {
             self.news.notify_all();
         }
+        moved
     }
 }
 
@@ -373,22 +435,66 @@ mod tests {
         assert_eq!(port.at(), None);
     }
 
-    /// Repeats what it is told, while its console is open.
+    /// Repeats what it is told, while its console is open. Asked where it is, it says `at`.
     #[derive(Default)]
     struct Echo {
         heard: Vec<Say>,
         text: Vec<u8>,
+        at: i32,
     }
     impl Device for Echo {
         fn hear(&mut self, say: Say) {
-            if let Say::Bytes(b) = &say {
-                self.text.extend(b);
+            match &say {
+                Say::Bytes(b) => self.text.extend(b),
+                Say::Where => self.text.extend(format!("LVL p={} s=0\n", self.at).bytes()),
+                _ => {}
             }
             self.heard.push(say);
         }
         fn said(&mut self, to: &mut Vec<u8>) {
             to.append(&mut self.text);
         }
+    }
+
+    #[test]
+    fn a_followed_pedal_is_asked_where_it_is_while_nobody_else_does() {
+        let (port, mut pedal) = (Port::new(), Echo { at: 3, ..Echo::default() });
+        port.plug(true);
+        // the block of those that go by in which it hears something, what, and those in which it has moved
+        let until = |pedal: &mut Echo| {
+            let (had, mut moves) = (pedal.heard.len(), 0);
+            let block = (1..=5000).find(|_| {
+                moves += usize::from(port.exchange(pedal));
+                pedal.heard.len() > had
+            });
+            (block, pedal.heard.split_off(had), moves)
+        };
+        assert_eq!(until(&mut pedal), (None, vec![], 0), "si no se sigue, no se pregunta");
+        port.plug(true);
+        port.follow(true);
+        assert_eq!(until(&mut pedal), (Some(750), vec![Say::Open(true), Say::Where], 1));
+        assert_eq!((port.at(), until(&mut pedal)), (Some([3, 0]), (Some(75), vec![Say::Where], 0)));
+        pedal.at = 4;
+        assert_eq!(until(&mut pedal).2, 1);
+        // an editor talks: nothing for a second after it, nor ever in the middle of its line
+        let user = port.open().unwrap();
+        assert!(port.send(user, None, b"PI"));
+        assert_eq!(until(&mut pedal).1.len(), 2);
+        assert_eq!(until(&mut pedal), (None, vec![], 0));
+        assert!(port.send(user, None, b"NG\n"));
+        assert_eq!(until(&mut pedal).1.len(), 1);
+        assert_eq!(until(&mut pedal), (Some(749), vec![Say::Where], 0));
+        // nor while its levels are pushed to it, as they are while it is in sight
+        pedal.text = b"@L -205 -240 1/2 0/1 0 1\n".into();
+        assert_eq!(until(&mut pedal).0, Some(2251));
+        // it goes, and what it had open is opened again
+        port.close(user);
+        assert_eq!(until(&mut pedal).1, [Say::Open(false)]);
+        assert_eq!(until(&mut pedal), (Some(749), vec![Say::Open(true), Say::Where], 0));
+        // no longer followed: closed, as before
+        port.follow(false);
+        assert_eq!(until(&mut pedal), (Some(1), vec![Say::Open(false)], 0));
+        assert_eq!(until(&mut pedal), (None, vec![], 0));
     }
 
     #[test]

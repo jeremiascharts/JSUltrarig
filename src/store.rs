@@ -243,6 +243,15 @@ impl Store {
         let _ = std::fs::remove_dir_all(self.root.join(Self::half(version)));
     }
 
+    /// The names of the captures there are, the project's own and the app's, in order.
+    pub fn nams(&self) -> Vec<String> {
+        let mut all: Vec<_> = [&self.root, &self.app].iter().flat_map(|f| inside(&f.join(NAMS))).collect();
+        all.retain(|n| crate::settings::nam_file(n));
+        all.sort_by_cached_key(|n| (natural(n), n.clone()));
+        all.dedup();
+        all
+    }
+
     /// A capture's file: the project's own, or else the app's.
     pub fn nam(&self, file: &str) -> PathBuf {
         let own = self.root.join(NAMS).join(file);
@@ -342,22 +351,23 @@ impl Store {
         Ok(to)
     }
 
-    /// Takes a bank away, to the trash.
-    pub fn trash(&self, version: &str, bank: &str) -> Result<(), String> {
+    /// Takes a bank away, to the trash. What it is called there, if there was a file to take.
+    pub fn trash(&self, version: &str, bank: &str) -> Result<Option<String>, String> {
         self.put_away(&self.bank(version, bank), bank, version)
     }
 
-    fn put_away(&self, from: &Path, bank: &str, version: &str) -> Result<(), String> {
+    fn put_away(&self, from: &Path, bank: &str, version: &str) -> Result<Option<String>, String> {
         let folder = self.root.join(TRASH);
         std::fs::create_dir_all(&folder).map_err(failed("crear la papelera"))?;
-        let names = std::iter::once(format!("{bank} ({version})"))
+        let mut names = std::iter::once(format!("{bank} ({version})"))
             .chain((2..).map(|n| format!("{bank} ({version}) {n}")));
-        let free = names.map(|n| folder.join(format!("{n}.{KIND}"))).find(|p| !p.exists());
-        if let Some(to) = free.filter(|_| from.exists()) {
+        let at = |n: &String| folder.join(format!("{n}.{KIND}"));
+        let free = names.find(|n| !at(n).exists()).filter(|_| from.exists());
+        if let Some(to) = free.as_ref().map(at) {
             keep::insist(|| std::fs::rename(from, &to)).map_err(failed("mover el banco a la papelera"))?;
         }
         let _ = std::fs::remove_file(keep::beside(from, ".copia"));
-        Ok(())
+        Ok(free)
     }
 }
 
@@ -501,9 +511,10 @@ mod tests {
         assert_eq!(s.rename("v", "Limpios", "LIMPIOS").unwrap(), "LIMPIOS");
         assert!(s.rename("v", "LIMPIOS", "limpios 2").is_err());
         assert_eq!(s.banks("v"), ["LIMPIOS", "limpios 2", "Número 10"]);
-        s.trash("v", "LIMPIOS").unwrap();
+        assert_eq!(s.trash("v", "LIMPIOS"), Ok(Some("LIMPIOS (v)".into())));
+        assert_eq!(s.trash("v", "LIMPIOS"), Ok(None), "no queda nada que llevar");
         s.create("v", "LIMPIOS", &memory(3)).unwrap();
-        s.trash("v", "LIMPIOS").unwrap();
+        assert_eq!(s.trash("v", "LIMPIOS"), Ok(Some("LIMPIOS (v) 2".into())));
         assert_eq!(s.banks("v"), ["limpios 2", "Número 10"]);
         assert_eq!(inside(&dir.0.join(TRASH)).len(), 2);
         // (its copy can't follow it: it has its new name all the same)
@@ -512,5 +523,21 @@ mod tests {
         std::fs::create_dir_all(copy("Otro").join("algo")).unwrap();
         assert_eq!(s.rename("v", "Número 10", "Otro").unwrap(), "Otro");
         assert_eq!(s.banks("v"), ["limpios 2", "Otro"]);
+    }
+
+    #[test]
+    fn the_captures_there_are_are_those_of_the_app_and_of_the_project() {
+        let dir = Dir::new("nams");
+        let app = Store::new(dir.0.join("app")).unwrap();
+        assert_eq!(app.nams(), [""; 0]);
+        for name in ["b 10.nam", "b 9.nam", "A.nam"] {
+            app.add_nam(name, name.as_bytes()).unwrap();
+        }
+        std::fs::write(app.nam("nota.txt"), "").unwrap();
+        let project = Store::project(dir.0.join("mine"), dir.0.join("app"));
+        project.add_nam("b 9.nam", b"b 9.nam").unwrap();
+        project.add_nam("c.nam", b"c").unwrap();
+        assert_eq!(app.nams(), ["A.nam", "b 9.nam", "b 10.nam"]);
+        assert_eq!(project.nams(), ["A.nam", "b 9.nam", "b 10.nam", "c.nam"]);
     }
 }

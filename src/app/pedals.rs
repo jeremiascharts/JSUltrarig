@@ -9,7 +9,7 @@ use crate::{
     port::{At, Device, Say},
     rack::Player,
     rig::Rig,
-    settings::{Left, Nam},
+    settings::{Left, Nam, PerPreset},
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -136,10 +136,6 @@ struct Capture {
     error: String,
 }
 
-fn set(n: &Nam) -> nam::Set {
-    nam::Set { on: n.on, input: n.input, output: n.output }
-}
-
 pub struct Pedal {
     id: usize,
     /// Its place among those that play. They are always in that order.
@@ -157,6 +153,9 @@ pub struct Pedal {
     /// The NAM captures at its input, and the last time they were read.
     nam: Vec<Capture>,
     reading: usize,
+    /// What those do, and their gate, change with the preset and the scene.
+    follow: bool,
+    gate: PerPreset<nam::Gate>,
     /// Its last start, and what puts an end to it.
     turn: usize,
     pub stop: Arc<AtomicBool>,
@@ -165,9 +164,16 @@ pub struct Pedal {
 
 impl Pedal {
     pub fn left(&self) -> Left {
-        let Self { level, pan, late, at, chain, .. } = *self;
+        let Self { level, pan, late, at, chain, follow, .. } = *self;
         let nam = self.nam.iter().map(|c| c.its.clone()).collect();
-        Left { bank: self.bank.clone(), level, pan, late, at, chain, nam }
+        Left { bank: self.bank.clone(), level, pan, late, at, chain, nam, follow, gate: self.gate.clone() }
+    }
+    /// What one of its captures does where it is now, and what their gate does.
+    fn does(&self, its: &Nam) -> nam::Set {
+        its.set.get(self.follow, &self.bank, self.at)
+    }
+    fn gate_does(&self) -> nam::Gate {
+        self.gate.get(self.follow, &self.bank, self.at)
     }
     /// The files of its captures that nothing is wrong with.
     pub fn playing(&self) -> impl Iterator<Item = String> + '_ {
@@ -176,6 +182,7 @@ impl Pedal {
     /// `again`: how many times a version was installed over itself. Its page isn't the one it was.
     pub fn seen(&self, (url, version): &(String, String), again: usize) -> Value {
         let again = if again > 0 { format!("&n={again}") } else { String::new() };
+        let gate = self.gate_does();
         json!({
             "id": self.id,
             "url": format!("{url}?v={version}{again}"),
@@ -186,9 +193,14 @@ impl Pedal {
             "late": self.late,
             "chain": self.chain,
             "text": self.text,
+            "at": self.at,
+            "follow": self.follow,
+            "gate": { "on": gate.on, "db": gate.db },
             "nam": self.nam.iter().map(|c| {
                 let name = c.its.file.strip_suffix(".nam").unwrap_or(&c.its.file);
-                json!({ "id": c.id, "name": name, "on": c.its.on, "in": c.its.input, "out": c.its.output, "error": c.error })
+                let set = self.does(&c.its);
+                json!({ "id": c.id, "file": c.its.file, "name": name, "on": set.on, "in": set.input, "out": set.output,
+                        "error": c.error })
             }).collect::<Vec<_>>(),
         })
     }
@@ -247,6 +259,13 @@ impl State {
     }
     fn memory(&self) -> Result<usize, String> {
         Ok(self.firmware.as_ref().ok_or("Instala primero UltraRig.")?.memory)
+    }
+    /// What every pedal remembers of the presets of a bank goes by another name (`stays`: by that one too).
+    fn rename_memory(&mut self, from: &str, to: &str, stays: bool) {
+        for p in &mut self.pedals {
+            p.gate.rename(from, to, stays);
+            p.nam.iter_mut().for_each(|c| c.its.set.rename(from, to, stays));
+        }
     }
 }
 
@@ -333,8 +352,7 @@ impl App {
             s.notes.push((true, format!("Este equipo puede con {} pedaleras: faltan {lost} de las que había.", self.most)));
         }
         if s.pedals.is_empty() {
-            let bank = String::new();
-            self.one_more(&mut s, Left { bank, level: 0, pan: 0, late: 0, at: [0; 2], chain: false, nam: vec![] });
+            self.one_more(&mut s, Left::default());
         }
         let last = s.settings.version.clone();
         let version = s.installed.iter().find(|v| **v == last).or(s.installed.first()).cloned();
@@ -373,11 +391,14 @@ impl App {
             chain: left.chain,
             nam,
             reading: 0,
+            follow: left.follow,
+            gate: left.gate,
             turn: 0,
             stop: Arc::default(),
             plays: None,
         });
         s.pedals.sort_by_key(|p| p.place);
+        self.ports[place].follow(left.follow);
         let i = s.pedals.iter().position(|p| p.id == id);
         if let Some(i) = i.filter(|_| captures) {
             self.read_captures(s, i);
@@ -387,10 +408,18 @@ impl App {
 
     // ---- The NAM captures at their inputs
 
-    fn slot(&self, id: usize, its: &Nam) -> Result<nam::Slot, String> {
-        let file = keep::insist(|| std::fs::read(self.store.nam(&its.file)));
-        let file = file.map_err(|_| format!("No se encuentra el archivo «{}».", its.file))?;
-        nam::Slot::load(id, &file, set(its))
+    fn slot(&self, id: usize, name: &str, set: nam::Set) -> Result<nam::Slot, String> {
+        let file = keep::insist(|| std::fs::read(self.store.nam(name)));
+        let file = file.map_err(|_| format!("No se encuentra el archivo «{name}»."))?;
+        nam::Slot::load(id, &file, set)
+    }
+
+    /// Its captures and their gate do what they are to where it is now.
+    fn sync(&self, p: &Pedal) {
+        for c in &p.nam {
+            let _ = self.orders.send(Order::NamSet(p.place, c.id, p.does(&c.its)));
+        }
+        let _ = self.orders.send(Order::NamGate(p.place, p.gate_does()));
     }
 
     /// Reads the captures of the pedal number `i`, and puts them at its input once they are all read.
@@ -398,10 +427,10 @@ impl App {
         let turn = s.number();
         let p = &mut s.pedals[i];
         p.reading = turn;
-        let list: Vec<_> = p.nam.iter().map(|c| (c.id, c.its.clone())).collect();
+        let list: Vec<_> = p.nam.iter().map(|c| (c.id, c.its.file.clone(), p.does(&c.its))).collect();
         s.loading += 1;
         let run = move || {
-            let read: Vec<_> = list.into_iter().map(|(id, its)| (id, self.slot(id, &its))).collect();
+            let read: Vec<_> = list.into_iter().map(|(id, name, set)| (id, self.slot(id, &name, set))).collect();
             let mut s = self.lock();
             s.loading -= 1;
             // (none: it has gone, or they are being read again, as they are now)
@@ -412,13 +441,15 @@ impl App {
                 let Some(c) = p.nam.iter_mut().find(|c| c.id == id) else { continue };
                 match slot {
                     Ok(mut slot) => {
-                        slot.set(set(&c.its)); // (a hand may have moved it meanwhile)
+                        // (a hand may have moved it meanwhile, or the pedal may have moved)
+                        slot.set(c.its.set.get(p.follow, &p.bank, p.at));
                         chain.0.push(slot);
                         c.error.clear();
                     }
                     Err(e) => c.error = e,
                 }
             }
+            chain.gate(p.gate_does());
             let _ = self.orders.send(Order::Nam(p.place, Box::new(chain)));
             self.tell(&mut s);
         };
@@ -429,15 +460,42 @@ impl App {
         }
     }
 
-    /// One more at the end of the pedal's captures, from a .nam file.
-    pub fn add_nam(&'static self, id: usize, name: &str, file: &[u8]) -> Result<(), String> {
+    /// A capture from a .nam file: one more at the end of the pedal's, or else the one of `slot`.
+    pub fn add_nam(&'static self, id: usize, name: &str, file: &[u8], slot: Option<usize>) -> Result<(), String> {
         // (tried before it is kept)
-        nam::Slot::load(0, file, nam::Set { on: true, input: 0, output: 0 }).map_err(|e| format!("{name}: {e}"))?;
+        nam::Slot::load(0, file, nam::Set::default()).map_err(|e| format!("{name}: {e}"))?;
         let name = self.store.add_nam(name, file)?;
+        let captures = self.store.nams();
         let mut s = self.lock();
-        let i = s.find(id)?;
-        let capture = Capture { id: s.number(), its: Nam { file: name, on: true, input: 0, output: 0 }, error: String::new() };
-        s.pedals[i].nam.push(capture);
+        s.captures = captures;
+        let i = if let Some(slot) = slot {
+            let (i, k) = Self::find_nam(&s, id, slot)?;
+            s.pedals[i].nam[k].its.file = name;
+            i
+        } else {
+            let (i, id) = (s.find(id)?, s.number());
+            let p = &mut s.pedals[i];
+            // (one that is added to a pedal that follows plays where it is, and nowhere else)
+            let mut set = PerPreset::<nam::Set>::default();
+            set.put(p.follow, &p.bank, p.at, nam::Set { on: true, input: 0, output: 0 });
+            p.nam.push(Capture { id, its: Nam { file: name, set }, error: String::new() });
+            i
+        };
+        self.read_captures(&mut s, i);
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    /// Another of the captures there are goes into a slot, that keeps its settings. One that can't be played leaves
+    /// it as it is.
+    pub fn use_nam(&'static self, id: usize, slot: usize, name: &str) -> Result<(), String> {
+        if !settings::nam_file(name) {
+            return Err("Esa captura ya no está.".into());
+        }
+        self.slot(0, name, nam::Set::default())?; // (tried before it takes the other's place)
+        let mut s = self.lock();
+        let (i, k) = Self::find_nam(&s, id, slot)?;
+        s.pedals[i].nam[k].its.file = name.into();
         self.read_captures(&mut s, i);
         self.keep(&mut s);
         Ok(())
@@ -449,13 +507,47 @@ impl App {
         Ok((i, k.ok_or("Esa captura ya no está.")?))
     }
 
+    /// What it does from now on: where the pedal is, if it follows it.
     pub fn set_nam(&self, id: usize, slot: usize, on: Option<bool>, input: Option<i32>, output: Option<i32>) -> Result<(), String> {
         let mut s = self.lock();
         let (i, k) = Self::find_nam(&s, id, slot)?;
         let p = &mut s.pedals[i];
-        let its = &mut p.nam[k].its;
-        (its.on, its.input, its.output) = (on.unwrap_or(its.on), input.unwrap_or(its.input), output.unwrap_or(its.output));
-        let _ = self.orders.send(Order::NamSet(p.place, slot, set(its)));
+        let was = p.does(&p.nam[k].its);
+        let (input, output) = (input.unwrap_or(was.input), output.unwrap_or(was.output));
+        let set = nam::Set { on: on.unwrap_or(was.on), input, output };
+        p.nam[k].its.set.put(p.follow, &p.bank, p.at, set);
+        let _ = self.orders.send(Order::NamSet(p.place, slot, set));
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    pub fn set_gate(&self, id: usize, on: Option<bool>, db: Option<i32>) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        let p = &mut s.pedals[i];
+        let was = p.gate_does();
+        let gate = nam::Gate { on: on.unwrap_or(was.on), db: db.unwrap_or(was.db) };
+        p.gate.put(p.follow, &p.bank, p.at, gate);
+        let _ = self.orders.send(Order::NamGate(p.place, gate));
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    /// Whether its captures and their gate change with the preset and the scene. Switched off, what they do now is
+    /// what they do in all of them: nothing is heard to change.
+    pub fn follow_nam(&self, id: usize, on: bool) -> Result<(), String> {
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        let p = &mut s.pedals[i];
+        if !on {
+            p.gate.base = p.gate_does();
+            for k in 0..p.nam.len() {
+                p.nam[k].its.set.base = p.does(&p.nam[k].its);
+            }
+        }
+        p.follow = on;
+        self.ports[p.place].follow(on);
+        self.sync(p);
         self.keep(&mut s);
         Ok(())
     }
@@ -568,6 +660,7 @@ impl App {
                 s.editors[place].1 = plays.version.clone();
                 back = self.orders.send(Order::Put(place, plays.turn, Box::new(on))).err();
                 s.pedals[i].plays = Some(plays);
+                self.sync(&s.pedals[i]);
                 self.tune(&s);
             }
             Err(e) => {
@@ -581,6 +674,9 @@ impl App {
                         p.is = Is::On;
                         s.notes.push((true, e));
                         self.ports[place].again(); // (its editor had let go of it)
+                        // (where it is in the bank it had, and what its captures do there)
+                        self.look_where(&mut s);
+                        self.sync(&s.pedals[i]);
                     }
                     old => {
                         (p.is, p.text) = (Is::Failed, e);
@@ -609,6 +705,7 @@ impl App {
                 }
                 News::Out(_, on) => drop(on),
                 News::Nam(captures) => drop(captures),
+                News::Moved => self.look_where(&mut self.lock()),
                 News::Failed(_, turn, on, why) => {
                     // (some orders end in a restart, and a real pedal comes back by itself too)
                     let again = on.rig.restarted();
@@ -707,7 +804,7 @@ impl App {
             return Err(format!("Este equipo puede con {} a la vez.", self.most));
         }
         let bank = self.some_bank(&mut s)?;
-        let left = Left { bank, level: 0, pan: 0, late: 0, at: [0; 2], chain: false, nam: vec![] };
+        let left = Left { bank, ..Left::default() };
         let i = self.one_more(&mut s, left).ok_or_else(gone)?;
         self.boot(&mut s, i);
         self.tune(&s);
@@ -730,7 +827,7 @@ impl App {
             return Err("Cierra la app y vuelve a abrirla para poner otra pedalera al final.".into());
         }
         let bank = self.its_next_bank(&mut s, i)?;
-        let left = Left { bank, level: 0, pan: 0, late: 0, at: [0; 2], chain: true, nam: vec![] };
+        let left = Left { bank, chain: true, ..Left::default() };
         let i = self.one_more(&mut s, left).ok_or_else(gone)?;
         self.boot(&mut s, i);
         self.tune(&s);
@@ -790,6 +887,8 @@ impl App {
             p.stop.store(true, Relaxed);
             (p.turn, p.is) = (was.turn, Is::On);
             self.ports[p.place].again(); // (the same)
+            self.look_where(&mut s);
+            self.sync(&s.pedals[i]);
             self.keep(&mut s);
         } else {
             self.boot(&mut s, i);
@@ -798,13 +897,14 @@ impl App {
     }
 
     /// A new bank for a pedal, with what is in `memory` or with nothing. `near`: another name like
-    /// that one will do.
+    /// that one will do. `of`: the bank it is a copy of, whose presets' captures it has too.
     pub fn new_bank(
         &'static self,
         id: usize,
         name: &str,
         memory: Option<Memory>,
         near: bool,
+        of: Option<&str>,
     ) -> Result<(), String> {
         let mut s = self.lock();
         let i = s.find(id)?;
@@ -813,6 +913,10 @@ impl App {
         let version = s.settings.version.clone();
         let make = if near { Store::add } else { Store::create };
         (s.pedals[i].bank, s.pedals[i].at) = (make(&self.store, &version, name, &memory)?, [0; 2]);
+        if let Some(of) = of {
+            let new = s.pedals[i].bank.clone();
+            s.rename_memory(of, &new, true);
+        }
         s.banks = self.store.banks(&version);
         self.boot(&mut s, i);
         Ok(())
@@ -839,27 +943,37 @@ impl App {
         s.loading == 0 && s.pedals.iter().all(|p| p.is != Is::Starting)
     }
 
-    /// Where each one is now, to be remembered.
+    /// Where each one is now, to be remembered, and for its captures to go with it.
     pub(super) fn look_where(&self, s: &mut State) {
         let mut moved = false;
         for p in s.pedals.iter_mut().filter(|p| p.is == Is::On) {
             let at = self.ports[p.place].at().unwrap_or(p.at);
-            moved |= at != p.at;
-            p.at = at;
+            if at != p.at {
+                (p.at, moved) = (at, true);
+                if p.follow {
+                    self.sync(p);
+                }
+            }
         }
         if moved {
             self.keep(s);
         }
     }
 
+    /// Whether another installed version has a bank of that name.
+    fn elsewhere(&self, s: &State, bank: &str) -> bool {
+        let now = &s.settings.version;
+        s.installed.iter().any(|v| v != now && self.store.banks(v).iter().any(|b| b == bank))
+    }
+
     /// The bank of a pedal again, with another name, for it to go on with the new one.
     pub fn copy_bank(&'static self, id: usize, name: &str) -> Result<(), String> {
         let began = Instant::now();
         let mut s = self.lock();
-        let path = loop {
+        let (path, bank) = loop {
             let p = &s.pedals[s.find(id)?];
             if self.written(&s, p) {
-                break self.store.bank(&s.settings.version, &p.bank);
+                break (self.store.bank(&s.settings.version, &p.bank), p.bank.clone());
             }
             if began.elapsed() > WRITTEN {
                 return Err("La pedalera todavía está guardando. Vuelve a intentarlo.".into());
@@ -869,7 +983,7 @@ impl App {
         drop(s);
         let file = keep::insist(|| std::fs::read(&path)).map_err(|e| format!("No se pudo leer el banco: {e}"))?;
         let memory = keep::decode(&file).ok_or("El banco está dañado.")?;
-        self.new_bank(id, name, Some(memory), false)
+        self.new_bank(id, name, Some(memory), false, Some(&bank))
     }
 
     pub fn rename_bank(&self, id: usize, to: &str) -> Result<(), String> {
@@ -894,8 +1008,12 @@ impl App {
         if let Some(was) = &mut s.pedals[i].plays {
             was.bank.clone_from(&new);
         }
-        s.pedals[i].bank = new;
+        s.pedals[i].bank = new.clone();
         s.banks = self.store.banks(&version);
+        // (what is remembered of its presets goes with it: and stays too, for another version with a bank of its name)
+        let stays = self.elsewhere(&s, &bank);
+        s.rename_memory(&bank, &new, stays);
+        self.sync(&s.pedals[i]);
         self.keep(&mut s);
         Ok(())
     }
@@ -914,13 +1032,18 @@ impl App {
         let done = self.free(|h| h.is(&version, &bank)).and_then(|()| self.store.trash(&version, &bank));
         let mut s = self.lock();
         s.banks = self.store.banks(&version);
+        // (what is remembered of its presets goes to the trash with it, for a bank imported from there to have it)
+        if let Ok(Some(gone)) = &done {
+            let stays = self.elsewhere(&s, &bank);
+            s.rename_memory(&bank, gone, stays);
+        }
         let i = s.find(id)?;
         if done.is_ok() {
             s.pedals[i].bank.clear();
             (s.pedals[i].bank, s.pedals[i].at) = (self.some_bank(&mut s)?, [0; 2]);
         }
         self.boot(&mut s, i);
-        done
+        done.map(drop)
     }
 
     /// Shows the banks' files.
