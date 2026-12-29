@@ -116,6 +116,8 @@ struct State {
     firmware: Option<Arc<Firmware>>,
     installed: Vec<String>,
     banks: Vec<String>,
+    /// The NAM captures there are to put in a slot, by their files' names.
+    captures: Vec<String>,
     pedals: Vec<Pedal>,
     /// Pedals whose NAM captures are being read.
     loading: usize,
@@ -265,6 +267,7 @@ impl App {
                 firmware: None,
                 installed: store.versions(),
                 banks: Vec::new(),
+                captures: store.nams(),
                 pedals: Vec::new(),
                 held: Vec::new(),
                 numbers: 0,
@@ -666,6 +669,7 @@ impl App {
             },
             "pedals": s.pedals.iter().map(|p| p.seen(&s.editors[p.place], s.again)).collect::<Vec<_>>(),
             "banks": s.banks,
+            "captures": s.captures,
         })
     }
 

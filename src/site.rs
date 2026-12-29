@@ -54,14 +54,15 @@ fn answer(t: &mut Talk, app: &'static App) -> Result<Then> {
                 .ok_or(format!("«{name}» no es un banco de JS UltraRig, o está dañado."))
                 .and_then(|m| {
                     let stem = name.rsplit_once('.').map_or(&name[..], |(stem, _)| stem);
-                    app.new_bank(id.unwrap_or(0), stem, Some(m), true)
+                    app.new_bank(id.unwrap_or(0), stem, Some(m), true, None)
                 });
             said(t, done.map(|()| json!({})))?
         }
         ("POST", "nam/load") => {
             let (id, name) = (t.number("pedal"), t.query("name").unwrap_or_default());
+            let slot = t.number("slot"); // (the one it takes the place of; none: one more)
             let file = t.body(NAM)?;
-            said(t, app.add_nam(id.unwrap_or(0), &name, &file).map(|()| json!({})))?
+            said(t, app.add_nam(id.unwrap_or(0), &name, &file, slot).map(|()| json!({})))?
         }
         ("POST", what) if what.starts_with("do/") => {
             let body = t.body(BODY)?;
@@ -166,10 +167,13 @@ fn act(app: &'static App, what: &str, with: &Value) -> std::result::Result<Value
             let db = |name: &str| within(&with[name], &settings::NAM);
             app.set_nam(id("pedal"), id("slot"), with["on"].as_bool(), db("in"), db("out"))?
         }
+        "nam/file" => app.use_nam(id("pedal"), id("slot"), text("file"))?,
+        "nam/follow" => app.follow_nam(id("pedal"), with["on"] == true)?,
+        "nam/gate" => app.set_gate(id("pedal"), with["on"].as_bool(), within(&with["db"], &settings::GATE))?,
         "nam/up" => app.up_nam(id("pedal"), id("slot"))?,
         "nam/remove" => app.remove_nam(id("pedal"), id("slot"))?,
         "bank/open" => app.open_bank(id("pedal"), text("bank"))?,
-        "bank/new" => app.new_bank(id("pedal"), text("name"), None, false)?,
+        "bank/new" => app.new_bank(id("pedal"), text("name"), None, false, None)?,
         "bank/copy" => app.copy_bank(id("pedal"), text("name"))?,
         "bank/rename" => app.rename_bank(id("pedal"), text("name"))?,
         "bank/trash" => app.trash_bank(id("pedal"))?,

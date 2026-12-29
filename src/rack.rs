@@ -56,6 +56,8 @@ pub enum Order<P> {
     Nam(usize, Box<nam::Chain>),
     /// What one of them does: the place, its number and the rest.
     NamSet(usize, usize, nam::Set),
+    /// What their gate does.
+    NamGate(usize, nam::Gate),
 }
 
 /// (The first number is the place. Only the tests look at it.)
@@ -69,6 +71,8 @@ pub enum News<P> {
     Failed(usize, usize, Box<P>, String),
     /// NAM captures that are out of their place.
     Nam(Box<nam::Chain>),
+    /// Somewhere else is a followed pedal (`Port::at`).
+    Moved,
 }
 
 struct Cell<P> {
@@ -81,6 +85,7 @@ struct Cell<P> {
     /// next block on. (The fade goes after them: a capture of a loud amp would undo it.)
     nam: Box<nam::Chain>,
     taken: [Gains; 2],
+    moved: bool,
 }
 
 struct Place<P> {
@@ -138,7 +143,7 @@ impl<P: Player> Place<P> {
     /// A block of its pedal, on whichever thread.
     fn play(&self) {
         let mut cell = lock(&self.cell);
-        let Cell { pedal, input, out, error, nam, taken, .. } = &mut *cell;
+        let Cell { pedal, input, out, error, nam, taken, moved, .. } = &mut *cell;
         out.clear();
         if let Some(p) = pedal {
             // (one that goes wrong is left out: the pedal goes on without them)
@@ -148,7 +153,7 @@ impl<P: Player> Place<P> {
             scale(input, *taken);
             // (all it does: the engine would wait for ever for a thread that is gone)
             let done = catch_unwind(AssertUnwindSafe(|| {
-                self.port.exchange(&mut **p);
+                *moved |= self.port.exchange(&mut **p);
                 p.block(input, out)?;
                 self.owes.store(p.owes(), Relaxed);
                 Ok(())
@@ -245,6 +250,7 @@ impl<P: Player> Rack<P> {
                         error: None,
                         nam: Box::default(),
                         taken: [[0.; 2]; 2],
+                        moved: false,
                     }),
                     port,
                     asked: AtomicUsize::new(0),
@@ -275,7 +281,9 @@ impl<P: Player> Rack<P> {
             news,
             on: Vec::with_capacity(n),
             side: false,
-            next: VecDeque::with_capacity(8 * n + 8), // (more than all of them can be asked at once)
+            // shortcut: more than all of them can be asked at once, with their captures (some sixty in each); beyond
+            // that it grows on the sound's thread. Count them if anybody gets there.
+            next: VecDeque::with_capacity(64 * n + 64),
             heard: 0,
             quiet: 0,
             taken: 0,
@@ -347,6 +355,7 @@ impl<P: Player> Rack<P> {
                 self.tell(News::Nam(old));
             }
             Order::NamSet(i, id, set) => lock(&self.places[i].cell).nam.set(id, set),
+            Order::NamGate(i, gate) => lock(&self.places[i].cell).nam.gate(gate),
         }
         self.gave.iter_mut().for_each(|g| g.fill(0));
         self.later.iter_mut().for_each(Later::forget);
@@ -428,6 +437,7 @@ impl<P: Player> live::Pedal for Rack<P> {
                 Order::Late(i, by) => self.later[i].by[1] = by.min(LATEST),
                 // (behind the captures it is for, if they are waiting)
                 Order::NamSet(i, id, set) if self.next.is_empty() => lock(&self.places[i].cell).nam.set(id, set),
+                Order::NamGate(i, gate) if self.next.is_empty() => lock(&self.places[i].cell).nam.gate(gate),
                 other => self.next.push_back(other),
             }
         }
@@ -456,9 +466,10 @@ impl<P: Player> live::Pedal for Rack<P> {
         }
         self.play();
         out.resize(2 * BLOCK, 0);
-        let mut failed = None;
+        let (mut failed, mut moved) = (None, false);
         for (k, &i) in self.on.iter().enumerate() {
             let mut cell = lock(&self.places[i].cell);
+            moved |= std::mem::take(&mut cell.moved);
             if let Some(why) = cell.error.take() {
                 failed.get_or_insert((i, why));
             }
@@ -476,6 +487,9 @@ impl<P: Player> live::Pedal for Rack<P> {
             }
         }
 
+        if moved {
+            self.tell(News::Moved);
+        }
         if let Some((i, why)) = failed {
             if let Some((turn, pedal)) = self.out(i) {
                 self.tell(News::Failed(i, turn, pedal, why));
@@ -529,8 +543,11 @@ mod tests {
     }
     impl Device for Amp {
         fn hear(&mut self, say: Say) {
-            if let Say::Bytes(b) = say {
-                self.said.extend(b);
+            match say {
+                Say::Bytes(b) => self.said.extend(b),
+                // (as if its gain were the preset it is at)
+                Say::Where => self.said.extend(format!("LVL p={} s=0\n", self.gain).bytes()),
+                _ => {}
             }
         }
         fn said(&mut self, to: &mut Vec<u8>) {
@@ -603,6 +620,7 @@ mod tests {
                 News::Out(i, p) => format!("fuera {i} x{}", p.gain),
                 News::Failed(i, turn, p, why) => format!("falla {i} {turn} x{}: {why}", p.gain),
                 News::Nam(_) => "capturas".into(),
+                News::Moved => "movida".into(),
             };
             self.news.try_iter().map(name).collect()
         }
@@ -674,18 +692,39 @@ mod tests {
         // (one that gives back nothing of what it is given)
         let mute = br#"{"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.0]}"#;
         let set = |on| nam::Set { on, input: 0, output: 0 };
-        let chain = nam::Chain(vec![nam::Slot::load(7, mute, set(true)).unwrap()]);
+        let mut chain = nam::Chain::default();
+        chain.0.push(nam::Slot::load(7, mute, set(true)).unwrap());
         b.orders.send(Order::Nam(0, Box::new(chain))).unwrap();
         b.run(SETTLE);
         b.last_is(1, 0, 0);
         b.orders.send(Order::NamSet(0, 7, set(false))).unwrap();
         b.run(SETTLE);
         b.last_is(1, 5, 15);
+        // one that gives back all of it, whose gate is shut to a guitar as soft as this one (-78 dBFS), in time
+        let same = br#"{"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[1.0]}"#;
+        let mut chain = nam::Chain::default();
+        chain.0.push(nam::Slot::load(8, same, set(true)).unwrap());
+        chain.gate(nam::Gate { on: true, db: -60 });
+        b.orders.send(Order::Nam(0, Box::new(chain))).unwrap();
+        b.run(200);
+        b.last_is(1, 0, 0);
+        b.orders.send(Order::NamGate(0, nam::Gate::default())).unwrap();
+        b.run(SETTLE);
+        assert!(b.out[b.out.len() - 2 * BLOCK..].iter().any(|v| *v != 0));
         b.names();
         // the ones that were there come back, to be let go of
         b.orders.send(Order::Nam(0, Box::default())).unwrap();
         b.run(SETTLE);
         assert_eq!(b.names(), ["capturas"]);
+    }
+
+    #[test]
+    fn a_followed_pedal_that_moves_is_told_once() {
+        let mut b = Bench::new(1);
+        b.ports[0].follow(true);
+        b.put(0, amp(5));
+        b.run(2000);
+        assert_eq!((b.names(), b.ports[0].at()), (vec!["suena 0 10".into(), "movida".into()], Some([5, 0])));
     }
 
     #[test]

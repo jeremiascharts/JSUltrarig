@@ -469,9 +469,9 @@ $("nam").onclick = e => {
 $("slots-close").onclick = () => openSlots(false);
 // (the pedals that don't fit in the bar: a mouse's wheel moves along them)
 $("pedals").addEventListener("wheel", e => { if (!e.deltaX) $("pedals").scrollLeft += e.deltaY }, { passive: true });
-/** Captures for the pedal in sight. */
-async function addSlots(files) {
-  const to = "nam/load?pedal=" + front;
+/** Captures for the pedal in sight: one more each, or the one that takes the place of the slot's. */
+async function addSlots(files, into = 0) {
+  const to = "nam/load?pedal=" + front + (into ? "&slot=" + into : "");
   // (one that isn't a capture doesn't take the others with it)
   for (const f of files) {
     if (f.size > 16 << 20) note("error", `${f.name} es demasiado grande para ser una captura.`);
@@ -480,8 +480,26 @@ async function addSlots(files) {
 }
 $("slot-add").onclick = () => pick(".nam", true, addSlots);
 
-function slot(pedal, s, first) {
+function slot(pedal, s, first, k) {
   const its = (what, more = {}) => send("nam/" + what, { pedal: pedal.id, slot: s.id, ...more });
+  // (the captures there are, and its own even if it has gone)
+  const all = state.captures.includes(s.file) ? state.captures : [s.file, ...state.captures];
+  const named = f => f.replace(/\.nam$/, "") + (state.captures.includes(f) ? "" : " (no está)");
+  const choice = make("select", { data: { "aria-label": `Captura de la ranura ${k + 1}`, "data-what": "file" } },
+    ...all.map(f => make("option", { value: f, textContent: named(f) })));
+  choice.value = s.file;
+  const use = async file => { if ((await its("file", { file })).error) choice.value = s.file };
+  choice.onchange = () => use(choice.value);
+  // (one after another, to hear them)
+  const step = (text, by, what, label) => {
+    const button = make("button", { textContent: text, title: label, disabled: all.length < 2, data: { "data-what": what, "aria-label": `${label}: ${s.name}` } });
+    button.onclick = () => {
+      const at = all.indexOf(s.file);
+      use(all.at((at + by) % all.length));
+    };
+    return button;
+  };
+  const other = make("button", { className: "quiet", textContent: "Otro archivo…", onclick: () => pick(".nam", false, files => addSlots(files, s.id)), data: { "data-what": "other", "aria-label": `Otro archivo en lugar de ${s.name}` } });
   const fader = (name, field) => {
     const out = make("output");
     const range = make("input", { type: "range", name: field, min: -20, max: 20, step: 1, data: { "aria-label": `${name} de ${s.name}`, "data-what": field } });
@@ -495,8 +513,12 @@ function slot(pedal, s, first) {
   const on = make("button", { onclick: () => its("set", { on: on.getAttribute("aria-checked") !== "true" }), data: { role: "switch", "data-what": "on", "aria-label": `Usar ${s.name}` } });
   const up = make("button", { className: "quiet", textContent: "Antes", disabled: first, onclick: () => its("up"), data: { "data-what": "up", "aria-label": `Antes: ${s.name}` } });
   up.title = "Que la guitarra pase antes por esta";
-  const quit = make("button", { className: "quiet", textContent: "Quitar", onclick: () => its("remove"), data: { "data-what": "remove", "aria-label": `Quitar ${s.name}` } });
-  return make("li", { data: { "data-id": s.id } }, make("div", { className: "head" }, make("strong", { textContent: s.name, title: s.name }), on),
+  const quit = make("button", { className: "quiet", textContent: "Quitar", data: { "data-what": "remove", "aria-label": `Quitar ${s.name}` } });
+  quit.onclick = async () => {
+    if (!state.pedals.find(p => p.id === pedal.id)?.follow || await ask(`¿Quitar «${s.name}»?`, "Sale de todos los presets, y se olvida lo que cada uno recordaba de ella.", "Quitar")) its("remove");
+  };
+  return make("li", { data: { "data-id": s.id } }, make("div", { className: "head" }, choice, on),
+    make("div", { className: "row try" }, step("‹", -1, "prev", "Captura anterior"), step("›", 1, "next", "Captura siguiente"), other),
     fader("Entrada", "in"), fader("Salida", "out"),
     ...s.error ? [make("p", { className: "small wrong", textContent: s.error })] : [],
     make("div", { className: "row" }, up, quit));
@@ -507,18 +529,32 @@ function renderSlots() {
   write($("nam"), slots.length ? `NAM ${slots.length}` : "NAM");
   // (the list is made anew when it changes: the focus goes back to where it was)
   const held = document.activeElement?.closest("#slots li"), what = document.activeElement?.dataset.what;
-  refill($("slots"), [front, slots.map(s => [s.id, s.name, s.error])], () => slots.map((s, i) => slot(pedal, s, !i)));
-  // (what changes under a hand is set, without making it again)
+  refill($("slots"), [front, slots.map(s => [s.id, s.file, s.error]), state.captures], () => slots.map((s, i) => slot(pedal, s, !i, i)));
+  // (what changes under a hand is set, without making it again. When the pedal has moved, what a hand is on too)
+  const where = JSON.stringify([front, pedal?.bank, pedal?.at, pedal?.follow]);
+  const moved = $("slots").dataset.where !== where;
+  $("slots").dataset.where = where;
+  const sets = (range, v, say) => {
+    if (document.activeElement === range && !moved) return;
+    range.value = v;
+    range.nextElementSibling.textContent = say(v);
+    range.setAttribute("aria-valuetext", say(v));
+  };
   for (const li of $("slots").children) {
     const s = slots.find(s => s.id === +li.dataset.id);
-    const on = li.querySelector(".head button");
+    const on = li.querySelector(".head [role=switch]");
     on.setAttribute("aria-checked", s.on);
     write(on, s.on ? "Activa" : "Apagada");
-    for (const range of li.querySelectorAll("input")) if (document.activeElement !== range) {
-      range.value = s[range.name];
-      range.nextElementSibling.textContent = decibels(s[range.name]);
-      range.setAttribute("aria-valuetext", decibels(s[range.name]));
-    }
+    for (const range of li.querySelectorAll("input")) sets(range, s[range.name], decibels);
+  }
+  $("follow-block").hidden = $("gate").hidden = !slots.length;
+  if (slots.length) {
+    $("follow").checked = pedal.follow;
+    $("follow-note").hidden = !pedal.follow;
+    write($("follow-text"), followed(pedal));
+    $("gate-on").setAttribute("aria-checked", pedal.gate.on);
+    write($("gate-on"), pedal.gate.on ? "Activa" : "Apagada");
+    sets($("gate-db"), pedal.gate.db, threshold);
   }
   if (held && !held.isConnected) {
     const again = $("slots").querySelector(`[data-id="${held.dataset.id}"]`);
@@ -526,6 +562,25 @@ function renderSlots() {
   }
   $("slots-load").textContent = state.sound.state === "on" ? `Procesador: ${number(100 * state.sound.load)} %. Cuántas caben lo pone él.` : "";
 }
+
+/** Where what is changed in the captures goes. */
+function followed({ follow, at: [preset, scene] }) {
+  if (!follow) return "Ahora son iguales en todos los presets.";
+  if (preset < 0) return "Sin preset: lo que cambies vale para los presets que no has tocado.";
+  const name = `Preset ${Math.floor(preset / 4) + 1}${"ABCD"[preset % 4]}`;
+  if (scene < 0) return `${name}: lo que cambies es de este preset.`;
+  return `${name}, escena ${scene + 1}: ` + (scene ? "lo que cambies es sólo de esta escena."
+    : "lo que cambies vale para todo el preset, menos las escenas que hayas cambiado.");
+}
+// (not `decibels`: this low it is a level, not silence)
+const threshold = v => `−${number(-v)} dB`;
+$("follow").onchange = e => send("nam/follow", { pedal: front, on: e.target.checked });
+$("gate-on").onclick = e => send("nam/gate", { pedal: front, on: e.target.getAttribute("aria-checked") !== "true" });
+$("gate-db").oninput = e => {
+  e.target.nextElementSibling.textContent = threshold(+e.target.value);
+  e.target.setAttribute("aria-valuetext", threshold(+e.target.value));
+  send("nam/gate", { pedal: front, db: +e.target.value });
+};
 
 /** A list's options (it may be open), and which one it is. */
 function fill(select, options, value) {

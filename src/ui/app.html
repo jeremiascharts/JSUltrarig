@@ -98,10 +98,20 @@
     <h2 id="slots-title">Capturas NAM</h2>
     <button id="slots-close" class="quiet">Cerrar</button>
   </header>
-  <p class="small">La guitarra pasa por ellas, de arriba abajo, antes de entrar en la pedalera que estás viendo. Son de la pedalera: no cambian con el preset.</p>
+  <p class="small">La guitarra pasa por ellas, de arriba abajo, antes de entrar en la pedalera que estás viendo. La captura de cada ranura es la misma en todos los presets.</p>
+  <div id="follow-block">
+    <label class="check"><input type="checkbox" id="follow">Cambiar con el preset y la escena</label>
+    <p id="follow-text" class="small" role="status"></p>
+    <p id="follow-note" class="small">Se recuerdan por el número del preset: si en el editor lo mueves o lo copias, no van con él.</p>
+  </div>
   <ol id="slots"></ol>
   <button id="slot-add" class="main">Cargar un .nam</button>
   <p class="small">También puedes arrastrarlo aquí.</p>
+  <div id="gate">
+    <div class="head"><strong>Puerta de ruido</strong><button id="gate-on" data-what="gate" role="switch" aria-label="Puerta de ruido"></button></div>
+    <label>Umbral<input type="range" id="gate-db" min="-90" max="-20" step="1"><output></output></label>
+    <p class="small">Calla las capturas cuando no tocas. Sólo actúa con alguna activa. Si se oye ruido, sube el umbral; si te corta las notas, bájalo.</p>
+  </div>
   <p id="slots-load" class="small"></p>
 </aside>
 

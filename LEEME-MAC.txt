@@ -92,10 +92,20 @@ TUS CAPTURAS NAM, FUERA DE LA PEDALERA
 
 El botón «NAM» de arriba abre las ranuras de la pedalera que estás viendo. La guitarra pasa por sus
 capturas, de arriba abajo, antes de entrar en la pedalera: varios pedales y amplis seguidos, si el
-procesador puede. Son de la app, no de UltraRig: no cambian con el preset.
+procesador puede. Son de la app, no de UltraRig: la captura de cada ranura es la misma en todos
+los presets.
 
 - «Cargar un .nam», o arrastra los archivos a ese panel. Valen los .nam A1 y A2 a 48 kHz.
 - De cada una: «Activa», «Entrada», «Salida», «Antes» (que pase antes por ella) y «Quitar».
+- Para cambiar la de una ranura, elígela en su lista (están las que ya has cargado), pásalas una
+  tras otra con «‹» y «›», o pulsa «Otro archivo…».
+- «Puerta de ruido»: calla las capturas cuando no tocas. Si se oye ruido, sube el «Umbral»; si te
+  corta las notas, bájalo.
+- «Cambiar con el preset y la escena»: cada preset y escena recuerda qué ranuras suenan, su entrada,
+  su salida y la puerta. Lo que cambies en la escena 1 vale para todo el preset, menos las escenas
+  que hayas cambiado; los presets que no has tocado usan lo que había antes de marcarla. Si la
+  desmarcas, eso vuelve a sonar en todos; al marcarla otra vez, cada uno recupera lo suyo. Se
+  recuerdan por el número del preset: si en el editor lo mueves o lo copias, no van con él.
 - Si la captura dice cuánto suena, sale igual de fuerte que en el plugin oficial de NAM.
 - No hay un número máximo: lo pone tu procesador. Si se oyen cortes, apaga o quita alguna, o añade
   otra pedalera y ponle las que sobran: cada pedalera usa su propio núcleo.

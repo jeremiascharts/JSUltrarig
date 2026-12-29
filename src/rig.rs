@@ -346,6 +346,7 @@ impl Device for Rig {
                 self.text.clear();
             }
             Say::Bytes(b) => usb.serial_send(&b),
+            Say::Where => usb.serial_send(b"LVL\n"),
             Say::Midi(m) => usb.midi_send(&m),
             Say::Foot(which, down) => {
                 let Some(&(port, bit)) = FEET.get(which) else { return };
@@ -533,6 +534,8 @@ pub fn console(args: impl IntoIterator<Item = OsString>) -> i32 {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::port::Port;
+    use std::time::Duration;
 
     fn args(s: &[&str]) -> Option<Args> {
         parse(s.iter().map(OsString::from))
@@ -671,6 +674,72 @@ pub mod tests {
             assert!(said.contains(&format!(" fsw {foot} ")), "{said}");
         }
         assert_eq!(rig.command("EVT 50").unwrap().matches(" fsw ").count(), FEET.len());
+    }
+
+    /// Followed, where its console takes it is learned while it plays, and without a gap. Its editor, in sight,
+    /// is left to ask by itself.
+    #[test]
+    #[ignore = "requiere ULTRARIG"]
+    fn where_it_is_is_learned_while_it_plays() {
+        let mut rig = Rig::start(&firmware(), None, Arc::default()).unwrap();
+        for order in ["AUDIO THRU", "PSAVE 1 DOS", "PSAVE 0 UNO", "SNAPSAVE 0", "SNAPSAVE 1", "SNAP 0"] {
+            let said = rig.command(order).unwrap();
+            assert!(!said.contains("ERR"), "{order}: {said}");
+        }
+        rig.go_live(None).unwrap();
+        let port = Port::new();
+        port.plug(true);
+        port.follow(true);
+        let missing = rig.m.soc.periph.line_missing;
+        let input = tone(1000, 0.25);
+        // one block of the sound and of its port, as the program plays it
+        let play = |rig: &mut Rig, out: &mut Vec<i32>| {
+            port.exchange(rig);
+            rig.block(&input[..2 * BLOCK], out).unwrap();
+        };
+        let goes = |rig: &mut Rig, order: &str, at: At| {
+            let mut out = Vec::new();
+            if !order.is_empty() {
+                let user = port.open().unwrap();
+                assert!(port.send(user, None, format!("{order}\n").as_bytes()));
+                (0..100).for_each(|_| play(rig, &mut out));
+                port.close(user);
+            }
+            let blocks = (0..3000).find(|_| {
+                play(rig, &mut out);
+                port.at() == Some(at)
+            });
+            assert!(blocks.is_some(), "{order}: {:?}", port.at());
+        };
+        goes(&mut rig, "", [0, 0]);
+        goes(&mut rig, "PLOAD 1", [1, -1]);
+        goes(&mut rig, "PLOAD 0", [0, 0]);
+        goes(&mut rig, "SNAP 1", [0, 1]);
+        // one that has the levels pushed to it asks when it wants: nobody asks for it
+        let user = port.open().unwrap();
+        assert!(port.send(user, None, b"LVLSUB 200\n"));
+        let (mut out, mut said) = (Vec::new(), Vec::new());
+        for _ in 0..6000 {
+            play(&mut rig, &mut out);
+            said.append(&mut port.receive(user, Duration::ZERO).unwrap());
+        }
+        let said = String::from_utf8_lossy(&said);
+        assert!(said.contains("\n@L ") && said.lines().all(|l| port::place(l.as_bytes()).is_none()), "{said}");
+        port.close(user);
+        goes(&mut rig, "PLOAD 1", [1, -1]);
+        assert_eq!(rig.m.soc.periph.line_missing, missing);
+        // and the sound is as straight as it was (silence first, for what was on its way)
+        let silence = [0; 200 * 2 * BLOCK];
+        let mut out = Vec::new();
+        for block in silence.chunks_exact(2 * BLOCK).chain(input.chunks_exact(2 * BLOCK)) {
+            port.exchange(&mut rig);
+            rig.block(block, &mut out).unwrap();
+        }
+        let (_, gain, error) = straight(&input, &out[silence.len()..]).unwrap();
+        assert!(gain == 0.625 && error < 1e-9, "{gain} {error}");
+        rig.m.soc.usb.serial_set(true);
+        let stat = rig.command("STAT").unwrap();
+        assert!(stat.contains("und=0"), "{stat}");
     }
 
     /// Compiled or not, on this processor or on another: the same samples.

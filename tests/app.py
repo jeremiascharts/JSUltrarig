@@ -560,6 +560,84 @@ def what_was_saved_is_there_after_the_computer_goes_out(a):
     assert a.times(0) == was + 1
 
 
+# a NAM capture that gives back what it is given
+CAPTURE = json.dumps({"version": "0.5.4", "architecture": "Linear", "sample_rate": 48000,
+                      "config": {"receptive_field": 1, "bias": False}, "weights": [1.0]}).encode()
+
+
+@test
+def the_captures_and_their_gate_change_with_the_preset_and_the_scene(a):
+    a.publish()
+    a.open()
+    a.install()
+    id = a.on(1)["pedals"][0]["id"]
+    for name in "Plexi", "Limpio":
+        assert a.send("nam/load", CAPTURE, pedal=id, name=name + ".nam")["ok"]
+    a.until(lambda s: s["captures"] == ["Limpio.nam", "Plexi.nam"])
+    plexi, limpio = (n["id"] for n in a.state["pedals"][0]["nam"])
+    a.order(0, "PSAVE 1 DOS", "PSAVE 0 UNO", "SNAPSAVE 0", "SNAPSAVE 1", "SNAP 0")
+    a.good("nam/follow", pedal=id, on=True)
+    # (which of the two plays, what the gate does, and where it is: there is no editor to ask, so the program does)
+    def there(at, plays, gate=False):
+        does = lambda p: ([n["on"] for n in p["nam"]], p["gate"]["on"])
+        a.until(lambda s: s["pedals"][0]["at"] == at and does(s["pedals"][0]) == (plays, gate), why=f"{at} {plays} {gate}")
+    def go(order, at, plays, gate=False):
+        a.order(0, order)
+        there(at, plays, gate)
+    there([0, 0], [True, True])
+    a.good("nam/set", pedal=id, slot=plexi, on=False)
+    go("PLOAD 1", [1, -1], [True, True])
+    a.good("nam/set", pedal=id, slot=limpio, on=False)
+    go("PLOAD 0", [0, 0], [False, True])
+    go("SNAP 1", [0, 1], [False, True])                # (a scene with nothing of its own: as the first)
+    a.good("nam/set", pedal=id, slot=plexi, on=True)
+    a.good("nam/gate", pedal=id, on=True, db=-50)
+    go("SNAP 0", [0, 0], [False, True])
+    go("SNAP 1", [0, 1], [True, True], True)
+    go("PLOAD 1", [1, -1], [True, False])
+    # one that isn't there leaves the slot as it is; one that is, takes its place with its settings
+    a.bad("nam/file", "No se encuentra", pedal=id, slot=limpio, file="Nada.nam")
+    a.bad("nam/file", "ya no está", pedal=id, slot=limpio, file="../ajustes.json")
+    a.good("nam/file", pedal=id, slot=limpio, file="Plexi.nam")
+    a.until(lambda s: [n["file"] for n in s["pedals"][0]["nam"]] == ["Plexi.nam"] * 2)
+    assert a.send("nam/load", CAPTURE, pedal=id, name="Otra.nam", slot=limpio)["ok"]
+    a.until(lambda s: [n["name"] for n in s["pedals"][0]["nam"]] == ["Plexi", "Otra"])
+    there([1, -1], [True, False])
+    # one more plays where it is added, and nowhere else
+    assert a.send("nam/load", CAPTURE, pedal=id, name="Tercera.nam")["ok"]
+    there([1, -1], [True, False, True])
+    go("PLOAD 0", [0, 0], [False, True, False])
+    # the memory goes with the bank: renamed, taken to the bin, brought back from it, and after closing
+    a.good("bank/rename", pedal=id, name="Directo")
+    go("SNAP 1", [0, 1], [True, True, False], True)
+    a.good("bank/copy", pedal=id, name="Copia")
+    a.on(1)
+    a.order(0, "PLOAD 0", "SNAP 1")
+    there([0, 1], [True, True, False], True)
+    a.good("bank/trash", pedal=id)
+    a.on(1)
+    away = next((a.data / "papelera").glob("Copia*.banco"))
+    assert a.send("bank/import", away.read_bytes(), pedal=id, name=away.name)["ok"]
+    a.on(1)
+    a.order(0, "PLOAD 0", "SNAP 1")
+    there([0, 1], [True, True, False], True)
+    a.close()
+    a.open().on(1)
+    there([0, 1], [True, True, False], True)
+    # no longer following: in all of them, what there was before the box was ticked
+    id = a.state["pedals"][0]["id"]
+    a.good("nam/follow", pedal=id, on=False)
+    there([0, 1], [True, True, False])
+    a.order(0, "PLOAD 1", "LVL")                       # (only an editor asks now)
+    there([1, -1], [True, True, False])
+    # and ticked again, each one has its own again, and the others what they had
+    a.good("nam/follow", pedal=id, on=True)
+    there([1, -1], [True, False, True])
+    go("PLOAD 0", [0, 0], [False, True, False])
+    a.order(0, "PSAVE 2 TRES")                         # (one that was never touched)
+    go("PLOAD 2", [2, 0], [True, True, False])
+
+
 @test
 def what_cannot_be_written_is_not_given_up(a):
     """(the disk is full, or something has the files: here, a folder where nothing can be put)"""
