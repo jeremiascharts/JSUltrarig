@@ -18,6 +18,9 @@ const ASK: u32 = 75;
 /// An editor in sight has the pedal push its levels, at least every 2 s: for this long after the last one it is
 /// taken to be there.
 const PUSHING: u32 = 2250;
+/// Blocks of 30 s that a pedal that is on has to answer where it was asked to go (`go`): more, and that is
+/// let go.
+const WANTED: u32 = 30 * 750;
 
 /// What the computer tells the pedal.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +71,28 @@ struct State {
     /// Blocks since it was last told something, and since it last pushed its levels.
     quiet: u32,
     pushed: u32,
+    /// Where it was asked to go, until it is there.
+    go: Option<Go>,
+}
+
+struct Go {
+    /// The preset and the scene, from 0; below that, as it is.
+    to: At,
+    /// The lines that take it to each, made beforehand: the sound's thread can't ask for memory.
+    lines: [Vec<u8>; 2],
+    step: Step,
+    blocks: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// It has to be asked where it is, for only what differs to be said.
+    Ask,
+    Asked,
+    /// It has said so: the lines go.
+    Say,
+    /// They have gone, and it has been asked again.
+    Said,
 }
 
 /// Its preset and its scene, from 0. Below that, none.
@@ -108,6 +133,7 @@ impl Port {
                 partial: false,
                 quiet: 0,
                 pushed: PUSHING,
+                go: None,
             }),
             news: Condvar::new(),
         }
@@ -131,6 +157,8 @@ impl Port {
         s.line.clear();
         s.at = None;
         (s.open, s.partial, s.quiet, s.pushed) = (false, false, 0, PUSHING);
+        // (where it was asked to go is for the next one too, unless that has been said already)
+        s.go = s.go.take().filter(|go| go.step != Step::Said).map(|go| Go { step: Step::Ask, ..go });
         self.news.notify_all();
     }
 
@@ -141,7 +169,29 @@ impl Port {
 
     /// Whether the program asks where it is while its editor doesn't.
     pub fn follow(&self, on: bool) {
-        self.lock().follow = on;
+        let mut s = self.lock();
+        s.follow = on;
+        s.go = s.go.take().filter(|_| on);
+    }
+
+    /// Takes a followed pedal to a preset and a scene (below 0: as it is) by its console: once it is on, between
+    /// its editor's lines, and only what differs.
+    pub fn go(&self, to: At) {
+        let mut s = self.lock();
+        if !s.follow {
+            return; // (there is no pedal in that place)
+        }
+        // (what is still to be said is asked for with it)
+        let was = s.go.as_ref().filter(|go| go.step != Step::Said).map_or([-1; 2], |go| go.to);
+        let to = [0, 1].map(|i| if to[i] >= 0 { to[i] } else { was[i] });
+        let lines = [("PLOAD", to[0]), ("SNAP", to[1])].map(|(what, n)| format!("{what} {n}\n").into_bytes());
+        s.go = Some(Go { to, lines, step: Step::Ask, blocks: 0 });
+    }
+
+    /// It is on, and still on its way to where it was asked to go.
+    pub fn going(&self) -> bool {
+        let s = self.lock();
+        s.session != 0 && s.go.is_some()
     }
 
     /// Somebody has told it something in this time: its editor, that is in sight, or a controller.
@@ -355,13 +405,22 @@ impl Port {
             s.open = false;
             pedal.hear(Say::Open(false));
         }
+        s.take_there(pedal);
         let had = s.from.len();
         pedal.said(&mut s.from);
-        let State { from, line, at, pushed, .. } = &mut *s;
+        let State { from, line, at, pushed, go, .. } = &mut *s;
         let was = *at;
         for b in &from[had..] {
             if *b == b'\n' {
-                *at = place(line).or(*at);
+                if let Some(here) = place(line) {
+                    *at = Some(here);
+                    // (its answer: what it was asked for next, or nothing more)
+                    match go.as_ref().map(|go| go.step) {
+                        Some(Step::Asked) => go.iter_mut().for_each(|go| go.step = Step::Say),
+                        Some(Step::Said) => *go = None,
+                        _ => {}
+                    }
+                }
                 if line.starts_with(b"@L ") {
                     *pushed = 0;
                 }
@@ -380,6 +439,43 @@ impl Port {
             self.news.notify_all();
         }
         moved
+    }
+}
+
+impl State {
+    /// The next step towards where it was asked to go (`go`), between its editor's lines and never inside one.
+    fn take_there(&mut self, pedal: &mut impl Device) {
+        let Some(go) = &mut self.go else { return };
+        go.blocks += 1;
+        if go.blocks > WANTED {
+            self.go = None;
+            return;
+        }
+        if self.partial || !matches!(go.step, Step::Ask | Step::Say) {
+            return;
+        }
+        if !self.open {
+            self.open = true;
+            pedal.hear(Say::Open(true));
+        }
+        if go.step == Step::Say {
+            let at = self.at.unwrap_or([-1; 2]);
+            let preset = go.to[0] >= 0 && go.to[0] != at[0];
+            // (a preset comes with a scene of its own: the one that was asked for is said after it)
+            let scene = go.to[1] >= 0 && (preset || go.to[1] != at[1]);
+            if !preset && !scene {
+                self.go = None;
+                return;
+            }
+            for (say, line) in [preset, scene].into_iter().zip(&mut go.lines) {
+                if say {
+                    pedal.hear(Say::Bytes(std::mem::take(line)));
+                }
+            }
+        }
+        go.step = if go.step == Step::Ask { Step::Asked } else { Step::Said };
+        self.quiet = 0;
+        pedal.hear(Say::Where);
     }
 }
 
@@ -441,12 +537,13 @@ mod tests {
         heard: Vec<Say>,
         text: Vec<u8>,
         at: i32,
+        mute: bool,
     }
     impl Device for Echo {
         fn hear(&mut self, say: Say) {
             match &say {
                 Say::Bytes(b) => self.text.extend(b),
-                Say::Where => self.text.extend(format!("LVL p={} s=0\n", self.at).bytes()),
+                Say::Where if !self.mute => self.text.extend(format!("LVL p={} s=0\n", self.at).bytes()),
                 _ => {}
             }
             self.heard.push(say);
@@ -495,6 +592,60 @@ mod tests {
         port.follow(false);
         assert_eq!(until(&mut pedal), (Some(1), vec![Say::Open(false)], 0));
         assert_eq!(until(&mut pedal), (None, vec![], 0));
+    }
+
+    #[test]
+    fn it_goes_where_it_is_asked_once_between_lines_and_not_for_ever() {
+        let (port, mut pedal) = (Port::new(), Echo { at: 3, ..Echo::default() });
+        let blocks = |pedal: &mut Echo, n| {
+            (0..n).for_each(|_| _ = port.exchange(pedal));
+            std::mem::take(&mut pedal.heard)
+        };
+        let line = |text: &str| Say::Bytes(text.into());
+        // an empty place isn't asked for anything
+        port.go([5, 2]);
+        port.plug(true);
+        assert!(!port.going() && blocks(&mut pedal, 5).is_empty());
+        // one that is starting gets it when it is on: first where it is, then what differs, once
+        port.plug(false);
+        port.follow(true);
+        port.go([5, -1]);
+        assert!(!port.going());
+        port.go([-1, 2]);
+        port.plug(true);
+        assert!(port.going());
+        assert_eq!(blocks(&mut pedal, 1), [Say::Open(true), Say::Where]);
+        assert_eq!(blocks(&mut pedal, 5), [line("PLOAD 5\n"), line("SNAP 2\n"), Say::Where]);
+        assert!(!port.going());
+        // where it is already, nothing; in another preset, only that one; and whatever it answers, no more
+        port.go([3, 0]);
+        assert_eq!((blocks(&mut pedal, 5), port.going()), (vec![Say::Where], false));
+        port.go([4, -1]);
+        assert_eq!(blocks(&mut pedal, 5), [Say::Where, line("PLOAD 4\n"), Say::Where]);
+        port.go([-1, 1]);
+        assert_eq!(blocks(&mut pedal, 5), [Say::Where, line("SNAP 1\n"), Say::Where]);
+        // never inside its editor's line
+        let user = port.open().unwrap();
+        port.send(user, None, b"PI");
+        blocks(&mut pedal, 1);
+        port.go([1, -1]);
+        assert!(blocks(&mut pedal, 100).is_empty());
+        port.send(user, None, b"NG\n");
+        assert_eq!(blocks(&mut pedal, 5), [line("NG\n"), Say::Where, line("PLOAD 1\n"), Say::Where]);
+        // one that doesn't answer isn't waited for for ever, and what it says later moves nothing
+        pedal.mute = true;
+        port.go([2, -1]);
+        assert!(blocks(&mut pedal, WANTED).iter().all(|s| *s == Say::Where));
+        assert!(port.going());
+        blocks(&mut pedal, 1);
+        assert!(!port.going());
+        pedal.mute = false;
+        pedal.text = b"LVL p=0 s=0\n".into();
+        assert!(!blocks(&mut pedal, 1000).iter().any(|s| matches!(s, Say::Bytes(_))));
+        // and one that isn't followed any more forgets it
+        port.go([2, -1]);
+        port.follow(false);
+        assert!(!port.going());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use miniz_oxide::{deflate, inflate};
 use pedals::carry;
 use std::{
     io::{Read, Write},
-    sync::mpsc::RecvTimeoutError::Timeout,
+    sync::mpsc::{channel, RecvTimeoutError::Timeout},
 };
 
 /// What a project keeps begins with this, or with one of the others once it has what an older app doesn't know of
@@ -34,10 +34,16 @@ const STOPPED: [i32; 2] = [1_000, 20_000];
 const IDLE: Duration = Duration::from_secs(5);
 /// For what a pedal that has just begun to play begins with to be over.
 const FADED: Duration = Duration::from_millis(150);
+/// What a project automates, as the plugin numbers it (`engine.h`): the preset, the scene and the first eight NAM
+/// captures; the most that each one takes. (0: a preset or a scene that is left as it is, a capture that is off.)
+const MOST_OF: [u32; 10] = [32, 4, 1, 1, 1, 1, 1, 1, 1, 1];
+/// Whether the plugin wants to be told where they are. (An older one would take that for an error.)
+static TELLS: AtomicBool = AtomicBool::new(false);
 
 /// Until its input ends: the plugin has gone. By it comes first what the project had kept, after its length.
 /// By its output goes the address of its page, or why there is none; and then, each time one of them changes,
-/// the frames that the pedals take and how many times there has been something new to keep.
+/// the frames that the pedals take and how many times there has been something new to keep, or where what the
+/// project automates is (`App::daw_report`).
 pub fn main() -> i32 {
     let mut out = std::io::stdout();
     let mine = std::env::temp_dir().join(format!("js-ultrarig-{}", http::new_key()));
@@ -50,7 +56,7 @@ pub fn main() -> i32 {
             let _here = here;
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
         });
-        let (mut was, mut changes, mut said) = (app.mark(), 0, None);
+        let (mut was, mut changes, mut said, mut at) = (app.mark(), 0, None, None);
         while gone.recv_timeout(LOOK) == Err(Timeout) {
             let now = app.mark();
             if now != was {
@@ -60,6 +66,11 @@ pub fn main() -> i32 {
             if said != Some(is) {
                 let _ = writeln!(out, "{} {}", is.0, is.1).and_then(|()| out.flush());
                 said = Some(is);
+            }
+            let is = TELLS.load(Relaxed).then(|| app.daw_report()).flatten();
+            if let Some(is) = is.filter(|is| at.as_ref() != Some(is)) {
+                let _ = writeln!(out, "{is}").and_then(|()| out.flush());
+                at = Some(is);
             }
         }
         app.end();
@@ -83,6 +94,34 @@ fn begin(mine: &Path) -> Result<(&'static App, String), String> {
     unpack(&kept, &Store::app(app), &store)?;
     let app = App::begin(mine, store, Some(Mutex::default()))?;
     Ok((app, site::start(app)?))
+}
+
+/// The head of a block: its frames, the most that they are going to be, whether it is for a file, whether the
+/// plugin wants to be told where the parameters are, and how many words with new ones come before its samples.
+/// None: it isn't one of these.
+fn head(bytes: [u8; 12]) -> Option<(usize, usize, usize, bool, usize)> {
+    let [n, most, flags] = [0, 4, 8].map(|i| u32::from_le_bytes([0, 1, 2, 3].map(|k| bytes[i + k])) as usize);
+    let (file, tells, words) = (flags & 1, flags & 2 != 0, flags >> 8);
+    (n <= most && most <= live::MOST && flags & 0xfc == 0 && words <= MOST_OF.len())
+        .then_some((n, most, file, tells, words))
+}
+
+/// What those words ask: the preset and the scene to go to (below 0: as they are), and what each capture's
+/// switch is to be. Each word: which parameter, and its value. None: it isn't one of these.
+fn asked(words: &[u8]) -> Option<([i32; 2], [Option<bool>; 8])> {
+    let (mut go, mut nam) = ([-1; 2], [None; 8]);
+    for word in words.chunks_exact(4) {
+        let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+        let (id, value) = ((word >> 8) as usize, word & 255);
+        if value > *MOST_OF.get(id)? {
+            return None;
+        }
+        match id {
+            0 | 1 => go[id] = value as i32 - 1,
+            _ => nam[id - 2] = Some(value > 0),
+        }
+    }
+    Some((go, nam))
 }
 
 /// The settings, the banks that its pedals have or that aren't as the app's are, and the captures at their
@@ -217,8 +256,15 @@ impl App {
 
     /// The sound of the project, until the end. While it asks for nothing, the pedals go on for whoever may be
     /// looking at their editors.
-    pub(super) fn play_in(&self, line: &Mutex<Option<TcpStream>>) {
+    pub(super) fn play_in(&'static self, line: &Mutex<Option<TcpStream>>) {
         let mut now: Option<TcpStream> = None;
+        // (what the project switches of the captures goes by a thread of its own: the sound's doesn't wait for
+        // the state)
+        let (nam, its) = channel();
+        let switches = move || its.iter().for_each(|(k, on)| self.daw_nam(k, on));
+        if let Err(e) = std::thread::Builder::new().name("automatización".into()).spawn(switches) {
+            self.log(&format!("El sistema no deja atender la automatización de las capturas: {e}"));
+        }
         loop {
             Owner::tell(self, Now::Off);
             let mut asked = || {
@@ -240,25 +286,35 @@ impl App {
                 return;
             }
             // (it left, or it isn't the plugin: the next one that comes)
-            if now.as_mut().is_some_and(|l| self.play_by(l).is_err()) {
+            if now.as_mut().is_some_and(|l| self.play_by(l, &nam).is_err()) {
                 now = None;
             }
         }
     }
 
-    /// One block after another, until there are no more for a while. Each one: its frames, the most that they are
-    /// going to be, whether it is for a file, and its samples; and back, those of the left and those of the right.
-    fn play_by(&self, line: &mut TcpStream) -> std::io::Result<()> {
+    /// One block after another, until there are no more for a while. Each one: its `head`, the words that it says
+    /// and its samples; and back, those of the left and those of the right.
+    fn play_by(&self, line: &mut TcpStream, nam: &Sender<(usize, bool)>) -> std::io::Result<()> {
         let _audio = system::audio();
         line.set_read_timeout(None)?;
         let (mut open, mut page) = (None, Vec::new());
         loop {
-            let mut head = [0; 12];
-            line.read_exact(&mut head)?;
-            let [n, most, file] = [0, 4, 8].map(|i| u32::from_le_bytes([0, 1, 2, 3].map(|k| head[i + k])) as usize);
-            if n > most || most > live::MOST || file > 1 {
-                return Err(std::io::ErrorKind::InvalidData.into());
+            let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+            let mut first = [0; 12];
+            line.read_exact(&mut first)?;
+            let (n, most, file, tells, words) = head(first).ok_or_else(bad)?;
+            page.resize(4 * words, 0);
+            line.read_exact(&mut page)?;
+            let (go, switched) = asked(&page).ok_or_else(bad)?;
+            if go != [-1; 2] {
+                self.ports.iter().for_each(|p| p.go(go));
             }
+            for (k, on) in switched.into_iter().enumerate() {
+                if let Some(on) = on {
+                    let _ = nam.send((k, on));
+                }
+            }
+            TELLS.fetch_or(tells, Relaxed);
             page.resize(4 * n, 0);
             line.read_exact(&mut page)?;
             if open != Some((most, file)) {
@@ -279,11 +335,12 @@ impl App {
         }
     }
 
-    /// What is written to a file has to have them from its beginning.
+    /// What is written to a file has to have them from its beginning, and where the project has them.
     fn wait_for_pedals(&self) {
         let mut on = None;
         live::no_card(&LINK, &[], || {
-            if on.is_none() && self.all_on() {
+            // (where one was asked to go is waited for too, for as long as its port does)
+            if on.is_none() && self.all_on() && !self.ports.iter().any(|p| p.going()) {
                 on = Some(Instant::now());
             }
             Owner::over(self) || on.is_some_and(|t| t.elapsed() > FADED)
@@ -349,6 +406,111 @@ mod tests {
     }
 
     #[test]
+    fn what_the_project_sets_is_read_and_nothing_else() {
+        let of = |n: u32, most: u32, flags: u32| {
+            head([n, most, flags].map(u32::to_le_bytes).concat().try_into().unwrap())
+        };
+        assert_eq!(of(64, 128, 1), Some((64, 128, 1, false, 0)), "as 1.6 asks");
+        assert_eq!(of(64, 64, 2 | 3 << 8), Some((64, 64, 0, true, 3)));
+        for (n, most, flags) in [(65, 64, 0), (1, 1 << 30, 0), (1, 1, 4), (1, 1, 11 << 8)] {
+            assert_eq!(of(n, most, flags), None, "{n} {most} {flags}");
+        }
+        let words = |all: &[(u32, u32)]| {
+            asked(&all.iter().flat_map(|&(id, v)| (id << 8 | v).to_le_bytes()).collect::<Vec<_>>())
+        };
+        let mut nam = [None; 8];
+        assert_eq!(words(&[]), Some(([-1; 2], nam)));
+        // (a preset left as it is says nothing)
+        assert_eq!(words(&[(0, 0), (1, 4)]), Some(([-1, 3], nam)));
+        (nam[0], nam[7]) = (Some(true), Some(false));
+        assert_eq!(words(&[(0, 32), (2, 1), (9, 0)]), Some(([31, -1], nam)));
+        for bad in [(0, 33), (1, 5), (2, 2), (10, 0), (1 << 20, 0)] {
+            assert_eq!(words(&[bad]), None, "{bad:?}");
+        }
+    }
+
+    /// The app as a plugin begins it, in folders of its own, with a socket for the plugin.
+    #[test]
+    #[ignore = "requiere ULTRARIG"]
+    fn what_a_project_automates_gets_to_the_pedals_and_is_not_saved_for_its_captures() {
+        let dir = Dir::new("automation");
+        let json = std::path::PathBuf::from(std::env::var_os("ULTRARIG").unwrap());
+        let [its, bin] = [&json, &json.with_extension("bin")].map(|f| std::fs::read(f).unwrap());
+        let installed = Store::new(dir.0.join("app")).unwrap();
+        installed.begin("alpha15", &[("a_app.json".into(), its), ("a_app.bin".into(), bin)]).unwrap();
+        installed.finish("alpha15").unwrap();
+        let capture = br#"{"version":"0.5.4","architecture":"Linear","sample_rate":48000,
+            "config":{"receptive_field":1,"bias":false},"weights":[1.0]}"#;
+        installed.add_nam("A.nam", capture).unwrap();
+        let on = nam::Set { on: true, input: 0, output: 0 };
+        let slot = || Nam { file: "A.nam".into(), set: PerPreset { base: on, ..Default::default() } };
+        let left = Left { bank: "Uno".into(), nam: vec![slot(), slot()], ..Default::default() };
+        let memory = installed.firmware("alpha15").unwrap().memory;
+        installed.create("alpha15", "Uno", &pedals::blank(memory)).unwrap();
+        let set = Settings { version: "alpha15".into(), pedals: vec![left], ..Default::default() };
+        std::fs::write(installed.file(SETTINGS), set.file()).unwrap();
+        let mine = dir.0.join("mine");
+        std::fs::create_dir(&mine).unwrap();
+        let store = Store::project(mine.join(FOLDER), dir.0.join("app"));
+        unpack(b"", &installed, &store).unwrap();
+        let app = App::begin(&mine, store, Some(Mutex::default())).unwrap();
+
+        let there = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut plugin = TcpStream::connect(there.local_addr().unwrap()).unwrap();
+        app.connect(&mut there.accept().unwrap().0).unwrap();
+        let mut answer = Vec::new();
+        while !answer.ends_with(b"\r\n\r\n") {
+            answer.push(0);
+            plugin.read_exact(answer.last_mut().map(std::slice::from_mut).unwrap()).unwrap();
+        }
+        // a block of 64 frames, for a file or not, with the parameters that are new
+        let mut block = |file: u32, set: &[(u32, u32)]| {
+            let flags = file | 2 | (set.len() as u32) << 8;
+            let mut all = [64u32, 64, flags].map(u32::to_le_bytes).concat();
+            all.extend(set.iter().flat_map(|&(id, v)| (id << 8 | v).to_le_bytes()));
+            all.extend([0; 256]);
+            plugin.write_all(&all).unwrap();
+            plugin.read_exact(&mut [0; 512]).unwrap();
+        };
+        let mut plays = |set: &[(u32, u32)], is: &str| {
+            block(0, set);
+            let began = Instant::now();
+            while app.daw_report().as_deref() != Some(is) {
+                assert!(began.elapsed() < Duration::from_secs(20), "{is}: {:?}", app.daw_report());
+                block(0, &[]);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let saved = || app.lock().settings.pedals[0].clone();
+        plays(&[], "p 1 1 2 3");
+        // presets of its own, to go to: by its console, as its editor
+        let user = app.ports[0].open().unwrap();
+        assert!(app.ports[0].send(user, None, b"PSAVE 1 DOS\nPSAVE 0 UNO\nSNAPSAVE 0\nSNAPSAVE 1\nSNAP 0\n"));
+        // (nothing is heard of it until the pedal has had a while for them)
+        (0..1000).for_each(|_| plays(&[], "p 1 1 2 3"));
+        app.ports[0].close(user);
+        // the second preset, and the first capture off: it isn't saved
+        plays(&[(0, 2), (2, 0)], "p 2 0 2 2");
+        assert_eq!((saved().at, saved().nam[0].set.base.on), ([1, -1], true));
+        // still off in another preset; and the scene comes after it
+        plays(&[(0, 1), (1, 2)], "p 1 2 2 2");
+        // the hand that only turns it doesn't give it back, and the one that switches it does
+        let id = app.snapshot(&app.lock())["pedals"][0]["id"].as_u64().unwrap() as usize;
+        let of = |k: usize| app.snapshot(&app.lock())["pedals"][0]["nam"][k]["id"].as_u64().unwrap() as usize;
+        let first = of(0);
+        app.set_nam(id, first, None, Some(3), None).unwrap();
+        assert_eq!(app.daw_report().as_deref(), Some("p 1 2 2 2"));
+        assert_eq!(saved().nam[0].set.base, nam::Set { input: 3, ..on });
+        app.set_nam(id, first, Some(true), None, None).unwrap();
+        plays(&[], "p 1 2 2 3");
+        // written to a file: nothing sounds until the pedal is where it is asked to be
+        block(1, &[(0, 2)]);
+        assert!(!app.ports[0].going() && app.ports[0].at() == Some([1, -1]), "{:?}", app.ports[0].at());
+        drop(plugin);
+        app.end();
+    }
+
+    #[test]
     fn what_a_project_keeps_comes_back() {
         let dir = Dir::new("daw");
         let app = Store::new(dir.0.join("app")).unwrap();
@@ -387,6 +549,8 @@ mod tests {
         }
         let (two, set) = project("b", &kept);
         assert_eq!((set, ["Uno", "Dos", "Tres"].map(|b| has(&two, b))), (own.clone(), [1, 9, 5]));
+        // (the plugin adds its parameters after it, and 1.6 gives the program all of it: it is read all the same)
+        assert_eq!(project("t", &[&kept[..], b"\x03\0\0\0\0\0\0\0\0\0\0JSURPAR\x01"].concat()).1, own);
         // with a version that this computer doesn't have, the one it has
         own.version = "alpha16".into();
         std::fs::create_dir_all(one.banks_folder("alpha16")).unwrap();
