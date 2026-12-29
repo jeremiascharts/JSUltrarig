@@ -167,6 +167,7 @@ plugin dicen cómo está.
   las tres luces.
 - La Cube Baby, y la Tank-G de fábrica, no pueden callar tu guitarra: por debajo de la app se oye limpia.
   Para que se note menos, prueba a bajar el volumen de la pedalera y a subir «Entrada» lo mismo.
+- Si no queda callada, la app y el plugin lo avisan: vas a oír dos sonidos, el suyo y el de la app.
 - Para editar los presets de la pedalera con su editor, cierra antes la app y tu DAW. Mientras la tienen,
   sus bloques están apagados, y así se guardarían.
 - Si la app dice que «se acoplaría», la pedalera le devuelve por el USB lo mismo que el ordenador toca. La
@@ -178,6 +179,30 @@ plugin dicen cómo está.
 
 ¿Quieres sólo sus botones, con otra tarjeta? Haz que envíen MIDI desde el editor de la pedalera, y elígela
 en «Controlador MIDI».
+
+
+OTRO MULTIEFECTOS COMO INTERFAZ
+
+Si un multiefectos de otra marca hace de tarjeta de sonido por USB, también puedes tocar por él. El riesgo
+es oírte dos veces: con su sonido y con el de la app. Aún no se ha probado ningún multiefectos de verdad.
+
+1. Conéctalo por USB.
+2. En la app, Ajustes, «Tarjeta de sonido», elígelo y marca «Es mi multiefectos».
+3. En «La guitarra entra por», elige su entrada sin efectos (DI o «Dry»), si la tiene. Se recuerda.
+4. Cállalo en él: apaga su monitor directo, o ponle un preset sin volumen. O, si quieres, que lo haga
+   la app por MIDI: en «Callarlo por MIDI» elige su salida MIDI y el canal, y escribe lo que hay que
+   mandarle «Al usarlo» y «Al soltarlo» (un programa, o sea un preset, o un CC y su valor), con los
+   números de la tabla MIDI de su manual, de 0 a 127.
+
+- La app no puede oír cómo suena: avisa siempre de que vas a oír dos sonidos, o de que puede que los oigas.
+  Por MIDI sólo manda, y no sabe si le ha hecho caso. Si cambias de preset en él, volverá a sonar.
+- «Al soltarlo» se manda al cerrar la app, al elegir otra tarjeta y al desmarcarlo. No se guarda nada en
+  él. Si lo desconectas antes o se apaga el ordenador, no se manda: cambia tú de preset.
+- Antes de tocar se comprueba, con medio segundo de ruido suave, si devuelve por el USB lo que el
+  ordenador toca. Si vuelve, no suena por él y la app dice qué hacer. En un DAW no se comprueba.
+- En tu DAW, el plugin hace lo mismo con los que hayas marcado en la app y estén conectados, aunque el
+  DAW use otra tarjeta. Márcalos y cámbialos en la app: el plugin no tiene esos ajustes. Al quitar un
+  plugin se le manda «Al soltarlo», aunque quede otro abierto, o la app.
 
 
 PEDALERA O TECLADO MIDI

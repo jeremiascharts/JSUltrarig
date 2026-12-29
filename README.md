@@ -19,6 +19,7 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 | Sonido en directo en el Mac | Probado con tarjetas virtuales: lo que sale vuelve con el retardo que la app declara. Falta oírlo con una de verdad |
 | Dentro de un DAW | Plugin VST3 para Windows y Mac, y Audio Unit para Mac ([Dentro de un DAW](#dentro-de-un-daw)). Probado con REAPER en los dos sistemas, y con los validadores pluginval y auval |
 | Una pedalera de verdad como interfaz y botonera | Funciona con pedaleras simuladas: con el UltraRig de verdad dentro, y con lo que se sabe del programa de fábrica ([Con tu pedalera](#con-tu-pedalera)). Falta probarlo con una real |
+| Otro multiefectos como interfaz | Se le calla por MIDI si se le escribe qué mandar, y se avisa de que pueden oírse los dos sonidos. Falta probarlo con uno real ([Con otro multiefectos](#con-otro-multiefectos)) |
 | La ventana | En Windows, probada en uno simulado y en uso en ese Acer. En el Mac, probada con macOS 26 y 15, en procesadores de Apple e Intel |
 | Perillas, pantalla, luces, Bluetooth y batería de la pedalera | No existen aquí. Se usa el editor |
 
@@ -67,6 +68,16 @@ Una Tank-G o una Cube Baby se puede elegir como tarjeta de sonido, conectada por
 - **La tiene una sola ventana a la vez,** la app o uno de los plugins. Cuando esa se cierra, la coge otro plugin que esté abierto.
 - La Tank-G de fábrica sólo trabaja a 44,1 kHz, y la app para Mac no puede usarla de tarjeta. En un DAW sí se puede.
 - En Windows, la app la tiene para ella sola mientras tanto. No hace falta controlador.
+- **Si no queda callada,** porque no puede o porque no lo confirma, la app y el plugin avisan de que se van a oír los dos sonidos.
+
+### Con otro multiefectos
+
+Un multiefectos de otra marca que haga de tarjeta de sonido por USB también vale: en los Ajustes se marca su tarjeta como «Es mi multiefectos». **No se ha probado ninguno de verdad.**
+
+- **La app no sabe callarlo sola.** Avisa, en ella y en el plugin, de que se pueden oír su sonido y el de la app, y de qué hacer en él: apagar su monitor directo o poner un preset sin volumen, y elegir su entrada sin efectos (DI o «Dry»), que se recuerda para él.
+- **Por MIDI, si se quiere:** un programa y un CC al usarlo y al soltarlo, con los números de su manual. MIDI no contesta, así que el aviso sigue. No se guarda nada en el multiefectos.
+- **En el Mac se comprueba** si devuelve por el USB lo que el ordenador toca. En Windows, con ASIO, y en un DAW, no.
+- **El plugin** toma los que estén marcados en la app y conectados, por su tarjeta o por su MIDI. La app y los plugins no se coordinan: cuando uno lo suelta, se le manda «Al soltarlo» aunque otro siga.
 
 ## Más allá de la pedalera
 

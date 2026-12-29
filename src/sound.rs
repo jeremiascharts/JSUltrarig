@@ -26,6 +26,8 @@ pub struct Choice {
     /// The first of the two.
     pub output: usize,
     pub buffer: usize,
+    /// It is a multi-effects of one's own: whether it gives back what it is given is tried first, as with a pedal.
+    pub unit: bool,
 }
 
 /// What an open card is like.
@@ -137,6 +139,8 @@ pub mod asio {
         stop: &(dyn Fn() -> bool + Sync),
         tell: &(dyn Fn(&Has) + Sync),
     ) -> Result<(), String> {
+        // shortcut: only `card.rs` tries for an echo, so a multi-effects with ASIO isn't tried (the pedals have no
+        // ASIO today); when one howls in Windows, try it in `asio.rs` too.
         let has = driver::list().contains(&choice.card);
         HAS.store(has, Relaxed);
         (if has { driver::play } else { card::play })(choice, reserve, stop, tell)

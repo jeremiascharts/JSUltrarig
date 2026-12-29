@@ -62,7 +62,7 @@ function note(kind, text, what = "", then = null) {
   if (then) close.before(make("button", { textContent: then[0], onclick: () => { box.remove(); then[1]() } }));
   $("notes").append(box);
   while ($("notes").children.length > 4) $("notes").firstChild.remove();
-  if (kind !== "error" && !then) setTimeout(() => box.remove(), 9000); // (one that asks stays)
+  if (kind === "info" && !then) setTimeout(() => box.remove(), 9000); // (one that asks or warns stays)
 }
 
 /** What was chosen: the button's value, or the text if there is one to write. Null: nothing. */
@@ -589,19 +589,38 @@ function fill(select, options, value) {
   select.dataset.value = value;
 }
 
+/** A list of MIDI ports, with the one that was chosen although it isn't there now. */
+const ports = (select, there, chosen) => fill(select,
+  [["", "Ninguno"], ...[...new Set([...there, ...(chosen ? [chosen] : [])])].map(m => [m, there.includes(m) ? m : `${m} (desconectado)`])], chosen);
+
+/** The card as a multi-effects of one's own (`unit`: null where it can't be one). */
+function renderUnit(unit, outs) {
+  $("multi-is").hidden = !unit;
+  $("multi-midi").hidden = !unit?.on;
+  if (!unit) return;
+  $("multi-on").checked = unit.on;
+  const [port, channel] = $("multi-midi").querySelectorAll("select");
+  ports(port, outs, unit.midi);
+  fill(channel, Array.from({ length: 16 }, (_, i) => [i + 1, i + 1]), unit.channel);
+  for (const box of $("multi-midi").querySelectorAll("input")) if (document.activeElement !== box) box.value = unit[box.name] ?? "";
+}
+
 function renderSheet() {
   const s = state.sound, u = state.ultrarig;
   fill($("card"), [...s.cards.map(c => [c, c === s.pedal ? `${c} (tu pedalera)` : c]), ["", "Ninguna (sólo para editar)"]], s.card);
   fill($("input"), s.inputs.map((name, i) => [i, name]), s.input);
   fill($("output"), s.outputs.map((name, i) => [2 * i, name]), s.output);
   fill($("buffer"), [[0, "El que diga la tarjeta"], ...[32, 64, 128, 256, 512, 1024].map(n => [n, `${n} muestras (${number(n / 48, 1)} ms)`])], s.buffer);
-  fill($("midi"), [["", "Ninguno"], ...[...new Set([...s.midis, ...(s.midi ? [s.midi] : [])])].map(m => [m, s.midis.includes(m) ? m : `${m} (desconectado)`])], s.midi);
+  ports($("midi"), s.midis, s.midi);
+  renderUnit(s.unit, s.outs);
   for (const id of ["input", "output", "buffer"]) $(id).disabled = !s.card || id === "input" && s.card === s.pedal;
   $("sound-error").textContent = s.text;
   $("sound-error").hidden = !s.text;
-  if (state.daw) $("in-daw").before($("of-pedal"));
+  if (state.daw) $("in-daw").before($("of-pedal"), $("twice"));
   $("of-pedal").textContent = s.of_pedal;
   $("of-pedal").hidden = !s.of_pedal;
+  $("twice").textContent = s.twice;
+  $("twice").hidden = !s.twice;
   $("retry").hidden = s.state !== "error" && s.cards.length > 0;
   write($("retry"), s.cards.length ? "Volver a intentar" : "Volver a buscar tarjetas");
   $("card-panel").hidden = s.state !== "on";
@@ -649,6 +668,13 @@ $("input").onchange = e => send("sound", { input: +e.target.value });
 $("output").onchange = e => send("sound", { output: +e.target.value });
 $("buffer").onchange = e => send("sound", { buffer: +e.target.value });
 $("midi").onchange = e => send("sound", { midi: e.target.value });
+$("multi-on").onchange = e => send("sound", { unit: { on: e.target.checked } });
+$("multi-midi").onchange = async e => {
+  const { name, value, validity } = e.target;
+  // (an empty box is nothing to send; what isn't a number is refused, and doesn't empty it)
+  const said = name === "midi" ? value : validity.badInput ? -1 : value === "" ? null : +value;
+  if ((await send("sound", { unit: { [name]: said } })).error) e.target.value = state.sound.unit?.[name] ?? "";
+};
 $("retry").onclick = () => send("retry");
 $("card-panel").onclick = () => send("panel");
 $("check-news").onchange = e => send("check", { on: e.target.checked });
@@ -813,9 +839,15 @@ function renderHealth() {
   h.className = look;
 }
 
-let deaf = false;
+let deaf = false, twice = "";
 
 function render() {
+  // (both may be heard: it stays until it is closed, or until it is no longer so)
+  if (twice !== state.sound.twice) {
+    twice = state.sound.twice;
+    for (const old of [...$("notes").children]) if (old.dataset.what === "twice") old.remove();
+    if (twice) note("warn", twice, "twice");
+  }
   if (deaf !== !!state.sound.deaf) { // (it stays until it is closed, with the way to where it is allowed)
     deaf = !deaf;
     for (const old of [...$("notes").children]) if (old.dataset.what === "privacy") old.remove();

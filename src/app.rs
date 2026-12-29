@@ -19,6 +19,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     net::TcpStream,
     path::{Path, PathBuf},
     sync::{
@@ -40,6 +41,8 @@ mod pedals;
 mod plugin;
 #[path = "app/real.rs"]
 mod real;
+#[path = "app/units.rs"]
+mod units;
 use pedals::{Held, On, Pedal};
 
 const FOLDER: &str = "datos";
@@ -104,6 +107,8 @@ pub struct App {
     sound: Mutex<Option<JoinHandle<()>>>,
     /// Whoever writes the settings has it meanwhile.
     saving: Mutex<()>,
+    /// The multi-effects in use (`units`).
+    units: Mutex<units::Units>,
 }
 
 struct State {
@@ -143,6 +148,9 @@ struct State {
     has: Option<(String, Has)>,
     figures: Shown,
     midis: Vec<String>,
+    /// The MIDI outputs, and what each multi-effects in use has been told, by the name of its card.
+    outs: Vec<String>,
+    told: BTreeMap<String, units::Told>,
     /// How the plugin for DAWs is in this computer (`plugin`).
     plugin: Option<&'static str>,
     /// When something was last plugged in or out with the card thought to be well.
@@ -215,9 +223,14 @@ fn plain(card: &str) -> &str {
     rest.strip_prefix("- ").filter(|_| rest.len() < card.len()).unwrap_or(card)
 }
 
+/// What the app keeps of a card by: its name, in what a file's name can have, the same in any USB port.
+fn key(card: &str) -> String {
+    plain(card).chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
 /// A card as it is first tried.
 fn first(card: &str) -> Choice {
-    Choice { card: card.into(), input: guitar(card), output: 0, buffer: BUFFER }
+    Choice { card: card.into(), input: guitar(card), output: 0, buffer: BUFFER, unit: false }
 }
 
 /// Where the window was the last time, before there is anything else.
@@ -259,6 +272,7 @@ impl App {
             janitor: Mutex::new(None),
             sound: Mutex::new(None),
             saving: Mutex::new(()),
+            units: Mutex::default(),
             news: Condvar::new(),
             guard: Guard::new(store.file(GUARD)),
             state: Mutex::new(State {
@@ -284,6 +298,8 @@ impl App {
                 has: None,
                 figures: Shown::default(),
                 midis: Vec::new(),
+                outs: Vec::new(),
+                told: BTreeMap::new(),
                 plugin: if line.is_none() { plugin::state() } else { None },
                 plugged: None,
                 notes: Vec::new(),
@@ -431,14 +447,24 @@ impl App {
         let mut s = self.lock();
         let bad = || String::from("Ese valor no sirve.");
         let mut choice = s.settings.sound.clone();
+        let mut marked = false; // (a card was marked as a multi-effects, or unmarked: it is opened anew)
         for (name, v) in what.as_object().ok_or_else(bad)? {
             let index = || v.as_u64().map(|n| n as usize).filter(|n| *n <= live::MOST).ok_or_else(bad);
             match &name[..] {
                 "card" => {
                     choice = first(v.as_str().ok_or_else(bad)?);
                     s.settings.chosen = true;
+                    // (by where the guitar of one's multi-effects comes without effects, it is remembered)
+                    if let Some(unit) = s.settings.units.get(&key(&choice.card)).filter(|u| u.on) {
+                        choice.input = unit.input;
+                    }
                 }
-                "input" => choice.input = index()?,
+                "input" => {
+                    choice.input = index()?;
+                    if let Some(unit) = s.settings.units.get_mut(&key(&choice.card)) {
+                        unit.input = choice.input;
+                    }
+                }
                 "output" => choice.output = index()?,
                 "buffer" => choice.buffer = index()?,
                 "gain" => {
@@ -454,12 +480,26 @@ impl App {
                     crate::window::midi_changed();
                 }
                 "first" => s.settings.first = v.as_bool().ok_or_else(bad)?,
+                // what is said of the card as a multi-effects
+                "unit" => {
+                    let card = key(&choice.card);
+                    let mut unit = s.settings.units.get(&card).cloned().unwrap_or_default();
+                    let was = unit.on;
+                    for (name, v) in v.as_object().filter(|_| !card.is_empty()).ok_or_else(bad)? {
+                        unit.set(name, v).ok_or_else(bad)?;
+                    }
+                    if unit.on && !was {
+                        unit.input = choice.input;
+                    }
+                    marked |= unit.on != was;
+                    s.settings.units.insert(card, unit);
+                }
                 _ => return Err(bad()),
             }
         }
         let was = std::mem::replace(&mut s.settings.sound, choice);
         let is = &s.settings.sound;
-        if *is != was {
+        if *is != was || marked {
             if (&is.card, is.buffer) != (&was.card, was.buffer) {
                 s.settings.reserve = live::FIRST;
             }
@@ -497,11 +537,13 @@ impl App {
         if its { String::new() } else { s.settings.midi.clone() }
     }
 
-    /// The inputs there are, and what is wrong with the one that was chosen.
+    /// The inputs there are, and what is wrong with the one that was chosen. (The outputs are asked here too: on a
+    /// Mac, by the window's thread.)
     pub fn midi_list(&self, names: Vec<String>, wrong: &str) {
+        let outs = units::outs();
         let mut s = self.lock();
-        if s.midis != names {
-            s.midis = names;
+        if s.midis != names || s.outs != outs {
+            (s.midis, s.outs) = (names, outs);
             self.tell(&mut s);
         }
         drop(s);
@@ -604,6 +646,10 @@ impl App {
             &s.real.text
         };
         let midis = s.midis.iter().filter(|m| !(s.through_pedal() && real::is_its(m, &s.pedal)));
+        // (a pedal isn't marked: the app knows what to do with it; nor are the Mac's own; and a DAW's cards are its own)
+        let may = !choice.card.is_empty() && choice.card != sound::OWN && s.pedal.as_ref() != Some(&choice.card);
+        let unit = (self.line.is_none() && may)
+            .then(|| set.units.get(&key(&choice.card)).cloned().unwrap_or_default().json());
         let (state, text) = match &s.now {
             Now::Off if self.line.is_some() => (
                 "off",
@@ -660,6 +706,9 @@ impl App {
                 "volume": set.volume,
                 "midis": midis.collect::<Vec<_>>(),
                 "midi": set.midi,
+                "unit": unit,
+                "outs": s.outs,
+                "twice": units::twice(s, self.line.is_some()),
                 "state": state,
                 "text": text,
                 "deaf": text == sound::DEAF,
@@ -722,6 +771,7 @@ impl App {
             // (it was unplugged while it was an interface, and it is back when something else is one)
             let through_pedal = s.through_pedal();
             let left = s.pedal.is_some() && !through_pedal;
+            let unit = s.settings.units.get(&key(&choice.card)).is_some_and(|u| u.on);
             let still = s.unsaved.is_some_and(|t| t.elapsed() >= STILL);
             let looks = s.settings.check
                 && s.firmware.is_some()
@@ -743,6 +793,9 @@ impl App {
             }
             tried = left;
             self.hush();
+            if self.line.is_none() {
+                self.tend_units(); // (inside a DAW, `follow` does)
+            }
             if still {
                 self.save();
             }
@@ -765,6 +818,12 @@ impl App {
                     mute = Some((Instant::now(), heard, true));
                     self.note(&if through_pedal {
                         "No llega tu guitarra desde la pedalera. Comprueba su cable y su volumen.".into()
+                    } else if unit {
+                        format!(
+                            "No llega sonido por la entrada {} de tu multiefectos. Si lo has callado en él, elige en \
+                             Ajustes su entrada sin efectos (DI o «Dry»).",
+                            choice.input + 1
+                        )
                     } else {
                         nothing_comes_in(&choice)
                     });
@@ -824,6 +883,8 @@ impl App {
         }
         self.save(); // (what this session with the card has taught)
         self.guard.end();
+        // (the multi-effects are let go whatever the card does, and last: a MIDI that hangs keeps nothing of the user's)
+        self.tend_units();
     }
 }
 
@@ -882,6 +943,8 @@ impl Owner for App {
             let mut s = self.lock();
             s.settings.sound.input = choice.input;
             self.keep(&mut s);
+        } else {
+            choice.unit = self.lock().settings.units.get(&key(&choice.card)).is_some_and(|u| u.on);
         }
         Ok(())
     }
@@ -904,8 +967,12 @@ impl Owner for App {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// The apps of a process share the link that their engines play on: one at a time, or the end of one is heard by
+    /// another's engine.
+    pub static ONE: Mutex<()> = Mutex::new(());
 
     #[test]
     fn the_likely_card_and_where_the_guitar_goes_in_it() {
@@ -927,6 +994,7 @@ mod tests {
 
     #[test]
     fn every_page_that_comes_is_asked_until_one_answers() {
+        let _one = lock(&ONE);
         let folder = std::env::temp_dir().join(format!("js-ultrarig-cerrar-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let app = App::start(&folder).unwrap();

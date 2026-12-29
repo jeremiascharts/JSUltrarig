@@ -9,6 +9,7 @@
 #include <mmsystem.h>
 #include <cfgmgr32.h>
 #include <stdint.h>
+#include <string.h>
 #include <wchar.h>
 
 enum { SERIAL = 1, HEARS = 2, SPEAKS = 4, BUSY = 8 };   // `Cable::open`
@@ -168,4 +169,52 @@ int cable_read(uint8_t *to, size_t cap)
 {
     DWORD n = 0;
     return ReadFile(port, to, (DWORD)cap, &n, NULL) ? (int)n : -1;
+}
+
+// ---- What `app/units.rs` says to a multi-effects of somebody's, by its own cable
+
+enum { NAMED = 3 * MAXPNAMELEN + 2 };   // (what a name takes in UTF-8, at most, and more)
+
+// What the output `i` is called, in UTF-8. FALSE: it has just gone.
+static BOOL name_of(UINT i, char *to)
+{
+    MIDIOUTCAPSW c;
+    if (midiOutGetDevCapsW(i, &c, sizeof c))
+        return FALSE;
+    c.szPname[MAXPNAMELEN - 1] = 0;     // (its driver wrote it)
+    return WideCharToMultiByte(CP_UTF8, 0, c.szPname, -1, to, NAMED, NULL, NULL) > 0;
+}
+
+// The outputs there are now, a name per line.
+void cable_outs(char *to, size_t cap)
+{
+    size_t at = 0;
+    for (UINT i = 0, n = midiOutGetNumDevs(); i < n && at + NAMED < cap; i++) {
+        if (name_of(i, to + at)) {
+            at += strlen(to + at);
+            to[at++] = '\n';
+        }
+    }
+    if (cap)
+        to[at] = 0;
+}
+
+// Tells the output with that name a message. 0: there is none. 1: it went. 2: it couldn't go.
+int cable_tell(const char *name, const uint8_t *bytes, size_t n)
+{
+    char it[NAMED];
+    for (UINT i = 0, all = midiOutGetNumDevs(); i < all; i++) {
+        if (!name_of(i, it) || strcmp(it, name))
+            continue;
+        HMIDIOUT its;
+        if (midiOutOpen(&its, i, 0, 0, CALLBACK_NULL))
+            return 2;       // (another program has it)
+        DWORD message = 0;
+        memcpy(&message, bytes, n < 3 ? n : 3);
+        BOOL went = !midiOutShortMsg(its, message);
+        Sleep(50);          // (before it is closed)
+        midiOutClose(its);
+        return went ? 1 : 2;
+    }
+    return 0;
 }

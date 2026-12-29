@@ -725,6 +725,39 @@ def it_opens_even_if_something_has_its_ports(a):
 
 
 @test
+def a_multi_effects_of_ones_own_is_warned_of(a):
+    a.publish()
+    a.open()
+    a.install()
+    a.on(1)
+    s = a.until(lambda s: s["sound"]["state"] == "on")["sound"]
+    card = s["card"]
+    assert s["unit"]["on"] is False and s["twice"] == "" and s["outs"] == [], s
+    twice = lambda words: a.until(lambda s: words in s["sound"]["twice"], why=words)["sound"]
+    a.good("sound", unit={"on": True})
+    s = twice("no se le ha mandado nada")
+    assert "dos sonidos" in s["twice"] and s["unit"]["on"], s
+    # by where its guitar comes in, for that card
+    a.good("sound", input=1)
+    a.good("sound", card="")
+    a.until(lambda s: s["sound"]["twice"] == "" and s["sound"]["unit"] is None)
+    a.good("sound", card=card)
+    assert twice("dos sonidos")["input"] == 1
+    for name, value in ("channel", 17), ("take_program", 128), ("cc", -1), ("bank", 1):
+        a.bad("sound", "no sirve", unit={name: value})
+    # an output that isn't there, and it is still warned of
+    a.good("sound", unit={"midi": "No existe", "take_program": 5})
+    twice("con «No existe» por MIDI")
+    a.good("sound", unit={"take_program": None})
+    twice("no se le ha mandado nada")
+    a.close()
+    s = a.open().until(lambda s: s["sound"]["twice"])["sound"]
+    assert (s["unit"]["on"], s["unit"]["midi"], s["input"]) == (True, "No existe", 1), s
+    a.good("sound", unit={"on": False})
+    a.until(lambda s: s["sound"]["twice"] == "" and s["sound"]["unit"]["on"] is False)
+
+
+@test
 def only_the_last_page_is_told_and_no_other_site_can_ask(a):
     a.publish()
     a.open()

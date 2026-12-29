@@ -97,7 +97,8 @@ fn echo(back: &[f32]) -> Option<(f32, usize)> {
 }
 
 /// Whether the card that has just begun gives back what it is given: with the pedals in between, it howls.
-fn howls(name: &str) -> Result<(), String> {
+/// (`unit`: it is a multi-effects of one's own, and not a pedal.)
+fn howls(name: &str, unit: bool) -> Result<(), String> {
     TRIED.store(0, Release);
     let began = Instant::now();
     while TRIED.load(Acquire) < TRIAL {
@@ -110,9 +111,13 @@ fn howls(name: &str) -> Result<(), String> {
     let gain = LINK.gain().max(1.);
     let back: Vec<f32> = BACK.iter().map(|v| gain * f32::from_bits(v.load(Relaxed))).collect();
     let Some((gain, late)) = echo(&back) else { return Ok(()) };
+    let (whose, or) = match unit {
+        false => ("el editor de la pedalera", ""),
+        true => ("él o en su editor", ", o elige en «La guitarra entra por» su entrada sin efectos,"),
+    };
     Err(format!(
         "«{name}» le devuelve al equipo por el USB lo mismo que el equipo toca, y así se acoplaría: no puede \
-         sonar por ella. Apaga eso en el editor de la pedalera («Loopback», o «Grabar también lo que suena») y vuelve a \
+         sonar por ella. Apaga eso en {whose} («Loopback», o «Grabar también lo que suena»){or} y vuelve a \
          intentarlo. (Vuelve a {:.1} dB, {late} muestras después.)",
         20. * gain.abs().log10()
     ))
@@ -199,15 +204,16 @@ fn open(choice: &Choice) -> Result<(Is, Has), String> {
 }
 
 /// Until `stop` (false), or until the card has to be opened again (true).
-fn at_work(name: &str, is_pedal: bool, is: &Is, stop: &(dyn Fn() -> bool + Sync)) -> Result<bool, String> {
+fn at_work(choice: &Choice, is_pedal: bool, is: &Is, stop: &(dyn Fn() -> bool + Sync)) -> Result<bool, String> {
+    let (name, trial) = (&choice.card, is_pedal || choice.unit);
     MUTE.store(false, Relaxed);
-    ON.store(!is_pedal, Release);
+    ON.store(!trial, Release);
     // SAFETY, this one and those below: the card is open, and this thread's.
     if unsafe { card_start() } == 0 {
         return Err(format!("«{name}» no empieza a sonar. Cierra los programas que la usen y vuelve a intentarlo."));
     }
-    if is_pedal {
-        howls(name)?;
+    if trial {
+        howls(name, choice.unit)?;
         ON.store(true, Release);
     }
     let (mut calls, mut since) = (CALLS.load(Relaxed), Instant::now());
@@ -275,7 +281,7 @@ fn with_a_card(
     tell(&has);
     let is_pedal = pedal().as_ref() == Some(name);
     let (mut times, mut last) = (0, Instant::now());
-    while at_work(name, is_pedal, &is, stop)? {
+    while at_work(choice, is_pedal, &is, stop)? {
         if is_pedal {
             // (it may have been off: whoever asked for it makes an interface of it again, and it begins anew)
             return if last.elapsed() < OFTEN { Err(went(name)) } else { Ok(()) };
@@ -366,7 +372,7 @@ mod tests {
             println!("{has:?}, {} Hz antes", is.was);
             LINK.open(is.frames as usize, live::FIRST);
             LINK.set_card(is.delay as usize);
-            assert_eq!(at_work(&choice.card, false, &is, &stop), Ok(false));
+            assert_eq!(at_work(&choice, false, &is, &stop), Ok(false));
             close();
             LINK.end();
         });
