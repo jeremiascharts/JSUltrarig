@@ -180,7 +180,7 @@ static AudioStreamBasicDescription *format(struct unit *u, AudioUnitScope scope)
 static Float64 latency(struct unit *u)
 {
     Float64 rate = u->format[1].mSampleRate;
-    return engine_latency(u->engine, rate, u->most) / rate;
+    return engine_latency(u->engine, rate) / rate;
 }
 
 static OSStatus set_format(struct unit *u, AudioUnitScope scope, AudioStreamBasicDescription to)
@@ -360,10 +360,7 @@ static OSStatus set(struct unit *u, AudioUnitPropertyID what, AudioUnitScope sco
     case kAudioUnitProperty_MaximumFramesPerSlice: {
         if (u->page[0])
             return kAudioUnitErr_Initialized;
-        Float64 was = latency(u);
         u->most = *(const UInt32 *)in;
-        if (latency(u) != was)
-            tell(u, kAudioUnitProperty_Latency, kAudioUnitScope_Global);
         break;
     }
     case kAudioUnitProperty_SetRenderCallback: u->input = *(const AURenderCallbackStruct *)in; break;

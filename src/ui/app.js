@@ -555,7 +555,8 @@ function renderSheet() {
   const rows = s.state === "on" ? [
     ["Retardo total", `${number(s.delay.total, 1)} ms`],
     [state.pedals.length > 1 ? "De las pedaleras" : "De la pedalera", `${number(s.delay.pedal, 1)} ms`, "El propio de UltraRig. Una captura en el preset añade entre 1 y 3 ms."],
-    [state.daw ? "Del búfer" : "De la tarjeta y el búfer", `${number(s.delay.card, 1)} ms`],
+    // (a DAW waits for each block while it is computed: the plugin adds nothing of its own)
+    ...state.daw ? [] : [["De la tarjeta y el búfer", `${number(s.delay.card, 1)} ms`]],
     ["Uso del procesador", `${number(100 * s.load)} %`],
     ["Cortes de sonido", number(s.gaps)],
   ] : [];

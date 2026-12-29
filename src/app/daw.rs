@@ -54,7 +54,7 @@ pub fn main() -> i32 {
             if now != was {
                 (was, changes) = (now, changes + 1);
             }
-            let is = (app.lock().delay(), changes);
+            let is = (app.lock().delay(true), changes);
             if said != Some(is) {
                 let _ = writeln!(out, "{} {}", is.0, is.1).and_then(|()| out.flush());
                 said = Some(is);
@@ -259,14 +259,13 @@ impl App {
                 if file == 1 {
                     self.wait_for_pedals();
                 }
-                LINK.open_waiting(most);
+                LINK.open_waiting();
                 open = Some((most, file));
                 Owner::tell(self, Now::On(Has { buffer: most, ..Has::default() }));
             }
-            LINK.wait(n, LATE[file]);
             let mut out = vec![0; 8 * n];
             let (l, r) = out.split_at_mut(4 * n);
-            LINK.turn(&page, 132, [l, r], 132, false);
+            LINK.answer(&page, [l, r], LATE[file]);
             line.write_all(&out)?;
             if !poll::ready(line, STOPPED[file]) {
                 return Ok(());

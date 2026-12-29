@@ -62,6 +62,9 @@ pub struct Rig {
     text: Vec<u8>,
     /// Live: its audio stopped, so only its clock tells how long a block is.
     stopped: bool,
+    /// Live: each block gives the half that begins to play and not the one that just has, the same samples a
+    /// `BLOCK` sooner. For a DAW, which waits for them (`Link::answer`).
+    pub early: bool,
     /// Its own time when it was ready to be played.
     began: u64,
     /// And when its footswitches may change again.
@@ -110,6 +113,7 @@ impl Rig {
             stop,
             text: Vec::new(),
             stopped: false,
+            early: false,
             began: 0,
             since: 0,
             keeper: None,
@@ -285,7 +289,15 @@ impl Rig {
             }
         }
         if let Some(played) = &mut self.m.soc.periph.line_out {
-            out.append(played);
+            if !self.early {
+                out.append(played);
+            } else {
+                // (what has just played was given the time before)
+                played.clear();
+                if !self.stopped {
+                    self.m.soc.line_playing(out);
+                }
+            }
         }
         self.keep(false);
         Ok(())
@@ -671,6 +683,80 @@ pub mod tests {
             assert!(said.contains(&format!(" fsw {foot} ")), "{said}");
         }
         assert_eq!(rig.command("EVT 50").unwrap().matches(" fsw ").count(), FEET.len());
+    }
+
+    /// What a project gets (`Link::answer`, the pedal early) is what the pedal gives, sample by sample and no
+    /// later: in blocks of any size, through orders, another preset and a change of its own delay.
+    #[test]
+    #[ignore = "requiere ULTRARIG"]
+    fn a_project_gets_what_the_pedal_gives_and_no_later() {
+        use crate::{live, meter};
+        use std::time::Duration;
+        const FULL: f32 = 8_388_608.;
+        fn on(early: bool) -> Rig {
+            let mut rig = Rig::power_on(&firmware(), None, Arc::default()).unwrap();
+            rig.command("AUDIO A2L").unwrap();
+            rig.command("PSAVE 0 Prueba").unwrap();
+            rig.early = early;
+            rig.go_live(None).unwrap();
+            rig.hear(Say::Open(true));
+            rig
+        }
+        /// What it is told while it plays, at the same block with and without.
+        fn told(rig: &mut Rig, block: usize) {
+            let order = match block {
+                2_000 => "AUDIO THRU\n",
+                3_000 => "AUDIO A2L\n",
+                5_000 => "PLOAD 0\n",
+                _ => return,
+            };
+            rig.hear(Say::Bytes(order.into()));
+        }
+        struct Early(Rig, usize);
+        impl live::Pedal for Early {
+            fn block(&mut self, input: &[i32], out: &mut Vec<i32>) {
+                told(&mut self.0, self.1);
+                self.1 += 1;
+                self.0.block(input, out).unwrap();
+            }
+        }
+
+        // 24 s, with silences: at the last one, past 17 of them sounding, it shortens its delay by 64
+        let mut input = tone(24_000, 0.25);
+        let silent = |(s, _): &(usize, &mut [i32])| s % 10 >= 8 || *s == 22;
+        input.chunks_mut(96_000).enumerate().filter(silent).for_each(|(_, second)| second.fill(0));
+        let (mut rig, mut pedal) = (on(false), Vec::new());
+        for (k, block) in input.chunks_exact(2 * BLOCK).enumerate() {
+            told(&mut rig, k);
+            let mut out = Vec::new();
+            rig.block(block, &mut out).unwrap();
+            out.resize(2 * BLOCK, 0);
+            pedal.append(&mut out);
+        }
+
+        static LINK: live::Link = live::Link::new();
+        LINK.set_volume(0.);
+        let mut early = Early(on(true), 0);
+        let engine = std::thread::spawn(move || LINK.play(&mut early));
+        LINK.open_waiting();
+        let (mut got, mut sizes) = (Vec::new(), [1, 64, 7, 256, 255, 100, 3, 128].into_iter().cycle());
+        while got.len() < pedal.len() {
+            let n = sizes.next().unwrap().min((pedal.len() - got.len()) / 2);
+            let guitar = input[got.len()..][..2 * n].chunks_exact(2);
+            let page: Vec<u8> = guitar.flat_map(|f| (f[0] as f32 / FULL).to_le_bytes()).collect();
+            let (mut l, mut r) = (vec![0; 4 * n], vec![0; 4 * n]);
+            LINK.answer(&page, [&mut l, &mut r], Duration::from_secs(10));
+            for (l, r) in l.chunks_exact(4).zip(r.chunks_exact(4)) {
+                got.extend([l, r].map(|v| (meter::read(v, 132) * FULL) as i32));
+            }
+        }
+        LINK.end();
+        engine.join().unwrap();
+        assert!(peak(&pedal) > -30.);
+        // (the first block is the one that is queued for them)
+        assert!(got[..2 * BLOCK].iter().all(|v| *v == 0));
+        assert_eq!((2 * BLOCK..pedal.len()).find(|&i| got[i] != pedal[i]), None);
+        assert_eq!(LINK.figures().gaps, 0);
     }
 
     /// Compiled or not, on this processor or on another: the same samples.

@@ -500,12 +500,13 @@ impl<P: Player> live::Pedal for Rack<P> {
     }
 }
 
-/// Frames of delay through `n` pedals of `each`.
-pub fn delay(side: bool, n: usize, each: usize) -> usize {
+/// Frames of delay through `n` pedals of `each`. One after another, each but the first waits a block for
+/// the one before: in a DAW the block that they give early makes up for it.
+pub fn delay(side: bool, n: usize, each: usize, daw: bool) -> usize {
     match n {
         0 => 0,
         _ if side => each,
-        _ => n * each + (n - 1) * BLOCK,
+        _ => n * each + if daw { 0 } else { (n - 1) * BLOCK },
     }
 }
 
@@ -647,12 +648,12 @@ mod tests {
         b.run(SETTLE);
         // each takes a block, and there is another between each two
         b.last_is(5, 84, 84);
-        assert_eq!(delay(false, 3, BLOCK), 5 * BLOCK);
+        assert_eq!((delay(false, 3, BLOCK, false), delay(false, 3, BLOCK, true)), (5 * BLOCK, 3 * BLOCK));
         assert_eq!((0..4).map(|i| b.rack.places().owes(i)).collect::<Vec<_>>(), [false, false, false, true]);
         b.orders.send(Order::Side(true)).unwrap();
         b.run(SETTLE);
         b.last_is(1, 12, 36);
-        assert_eq!((delay(true, 3, BLOCK), delay(true, 0, BLOCK), delay(false, 1, 9)), (BLOCK, 0, 9));
+        assert_eq!((delay(true, 3, BLOCK, false), delay(true, 0, BLOCK, false), delay(false, 1, 9, false)), (BLOCK, 0, 9));
         // one of them to the left, another silent; and no step while they change
         b.orders.send(Order::Gains(3, [1., 0.])).unwrap();
         b.orders.send(Order::Gains(0, [0., 0.])).unwrap();

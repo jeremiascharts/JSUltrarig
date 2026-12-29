@@ -271,12 +271,13 @@ impl Link {
         self.start(n, reserve, false);
     }
 
-    /// The same for a project of a DAW, that has time for what it asks: before each `turn` this thread
-    /// waits for it (`wait`). The sound is all there from its first frame, and as late with any buffers
-    /// of up to `n`: as with odd ones, that are the hardest to make of whole blocks.
-    pub fn open_waiting(&self, n: usize) {
+    /// The same for a project of a DAW, that has time for what it asks: this thread has each block computed
+    /// before it takes what comes out (`answer`). The sound is all there from its first frame, and no later
+    /// than the pedals', whatever the blocks are: they give it here a `BLOCK` early (`Rig::early`), and that
+    /// much is queued, so what is short of a whole block in what comes in is never missed.
+    pub fn open_waiting(&self) {
         *lock(&self.waiting) = Some(std::thread::current());
-        self.start(n | 1, 0, true);
+        self.start(0, 0, true);
     }
 
     fn start(&self, n: usize, reserve: usize, waits: bool) {
@@ -343,16 +344,25 @@ impl Link {
         for a in &self.last {
             set(a, 0.);
         }
-        let delay = Self::delay(self.size.load(Relaxed), self.reserve.load(Relaxed));
+        let delay = if waits { BLOCK } else { Self::delay(self.size.load(Relaxed), self.reserve.load(Relaxed)) };
         self.output.push(std::iter::repeat_n(0, 2 * delay));
         self.blank.store(if waits { 0 } else { delay }, Relaxed);
     }
 
-    /// Until there are `n` frames to play, or that time has passed. (After `open_waiting`, its thread.)
-    pub fn wait(&self, n: usize, time: Duration) {
-        let since = Instant::now();
-        while self.lost() || self.output.len() < 2 * n {
-            let left = time.saturating_sub(since.elapsed());
+    /// A block of a project: its frames go in (f32s), and as many come out once they are computed, or
+    /// silence if that takes more than `time`. (After `open_waiting`, its thread.)
+    pub fn answer(&self, input: &[u8], out: [&mut [u8]; 2], time: Duration) {
+        let end = Instant::now() + time;
+        self.wait(0, end); // (a session that begins: in order first)
+        let given = self.give(input, 132);
+        self.wait(input.len() / 4, end);
+        self.take(given, out, 132, false);
+    }
+
+    /// Until the queues are in order with `n` frames to play beyond what came too late, or it is `end`.
+    fn wait(&self, n: usize, end: Instant) {
+        while self.lost() || self.output.len() < 2 * (self.late.load(Relaxed) + n) {
+            let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return;
             }
@@ -463,7 +473,8 @@ impl Link {
                 / ((blocks.max(1) * BLOCK) as f64 / 48_000.),
             clips: self.clips.load(Relaxed),
             reserve: self.reserve.load(Relaxed),
-            delay: Self::delay(self.size.load(Relaxed), self.reserve.load(Relaxed)),
+            // (what a project has queued for it, its pedals are ahead)
+            delay: if self.waits.load(Relaxed) { 0 } else { Self::delay(self.size.load(Relaxed), self.reserve.load(Relaxed)) },
             lost: self.begun.load(Relaxed),
             card: self.card.load(Relaxed),
         }
@@ -484,14 +495,18 @@ impl Link {
             right.fill(0);
             return;
         }
-        let n = input.len() / w;
-        let settled = self.frames.fetch_add(n, Relaxed) >= SETTLED;
+        let given = self.give(input, from);
+        self.take(given, [left, right], to, mute);
+    }
+
+    /// The first half of `turn`: a buffer in. None: the queues are the engine's, and it goes nowhere. Else,
+    /// whether there was room for it.
+    fn give(&self, input: &[u8], from: usize) -> Option<bool> {
         if self.lost() {
-            left.fill(0);
-            right.fill(0);
-            self.silent.fetch_add(if settled { n } else { 0 }, Relaxed);
-            return self.wake();
+            self.wake();
+            return None;
         }
+        let w = meter::width(from);
         let (mut peak, mut clips) = (0f32, 0);
         let (boost, mut gain) = (get(&self.boost), get(&self.gains[0]));
         let (cut, mut rise) = (get(&self.cut), get(&self.rise));
@@ -514,6 +529,20 @@ impl Link {
         self.peaks[0].store(get(&self.peaks[0]).max(peak).to_bits(), Relaxed);
         self.clips.fetch_add(clips, Relaxed);
         self.wake();
+        Some(took)
+    }
+
+    /// The other half: a buffer out, after `give`, that said `given`.
+    fn take(&self, given: Option<bool>, [left, right]: [&mut [u8]; 2], to: usize, mute: bool) {
+        let z = meter::width(to);
+        let n = left.len() / z;
+        let settled = self.frames.fetch_add(n, Relaxed) >= SETTLED;
+        let Some(took) = given else {
+            left.fill(0);
+            right.fill(0);
+            self.silent.fetch_add(if settled { n } else { 0 }, Relaxed);
+            return;
+        };
 
         // what came too late for its place goes first; and what comes after it is a jump away from
         // the last that was heard, so not before that has faded out
@@ -535,7 +564,7 @@ impl Link {
         let volume = get(&self.volume);
         let (mut fade, mut gain) = (get(&self.fade), get(&self.gains[1]));
         let mut last = [get(&self.last[0]), get(&self.last[1])];
-        peak = 0.;
+        let mut peak = 0f32;
         let pages = left.chunks_exact_mut(z).zip(right.chunks_exact_mut(z));
         for (i, (l, r)) in pages.enumerate() {
             let sounds = i >= wait && i - wait < ready;
@@ -819,6 +848,15 @@ mod tests {
         wait(|| link.blocks.load(Acquire) == link.input.put.load(Relaxed) / BLOCK);
     }
 
+    /// One block of a project, `n` frames counting up from `at`, waited for no longer than `time`.
+    fn asked(link: &Link, n: usize, at: usize, time: Duration) -> Vec<f32> {
+        let (page, mut l, mut r) = (bytes((at..at + n).map(value)), vec![0; 4 * n], vec![0; 4 * n]);
+        link.answer(&page, [&mut l, &mut r], time);
+        assert_eq!(l, r);
+        l.chunks_exact(4).map(|b| meter::read(b, F32)).collect()
+    }
+
+    /// (A pedal that isn't early, as this one, comes the `BLOCK` that is queued for those that are later.)
     #[test]
     fn a_project_has_it_all_whatever_it_asks_for_and_however_long_it_takes() {
         static LINK: Link = Link::new();
@@ -826,24 +864,36 @@ mod tests {
         let engine = std::thread::spawn(|| LINK.play(&mut Echo(its)));
         LINK.set_volume(0.);
         for most in [1, 64, 100, 256] {
-            LINK.open_waiting(most);
+            LINK.open_waiting();
             let mut out = Vec::new();
             for (k, n) in [1, 64, 7, 256, 255, 64, 100, 256, 256, 3].iter().cycle().take(200).enumerate() {
                 if k == 20 {
                     late.send(STALL).unwrap();
                 }
-                let n = *n.min(&most);
-                LINK.wait(n, Duration::from_secs(5));
-                out.extend(turn(&LINK, n, out.len(), false));
+                out.extend(asked(&LINK, *n.min(&most), out.len(), Duration::from_secs(5)));
             }
-            let delay = Link::delay(most | 1, 0);
             for (i, v) in out.iter().enumerate() {
-                let right = if i < delay { 0. } else { value(i - delay) };
+                let right = if i < BLOCK { 0. } else { value(i - BLOCK) };
                 assert!((v - right).abs() < 1e-5, "{most} {i}: {v} {right}");
             }
             let f = LINK.figures();
-            assert_eq!((f.gaps, f.reserve, f.delay), (0, 0, delay));
+            assert_eq!((f.gaps, f.reserve, f.delay), (0, 0, 0));
         }
+        // one that takes longer than it is waited for is silence, and the next ones are where they were
+        LINK.open_waiting();
+        let mut out = Vec::new();
+        for k in 0..60 {
+            if k == 20 {
+                late.send(SLEEP).unwrap();
+            }
+            out.extend(asked(&LINK, 256, out.len(), SLEEP / 4));
+        }
+        assert!(out[21 * 256 + 64..23 * 256].iter().all(|v| v.abs() < 1e-5)); // (faded out by then)
+        for i in 40 * 256..out.len() {
+            assert!((out[i] - value(i - BLOCK)).abs() < 1e-5, "{i}: {}", out[i]);
+        }
+        let f = LINK.figures();
+        assert!(f.gaps == 1 && f.silent >= 256 && f.lost == 0, "{f:?}");
         LINK.end();
         engine.join().unwrap();
     }

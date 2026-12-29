@@ -22,7 +22,7 @@ use std::{
 
 /// At the pedals' rate there is nothing to do with it.
 const RATE: usize = 48_000;
-/// The frames asked for at once, at the most: the sound comes later the more they are.
+/// The frames asked for at once, at the most: a longer block of the project's goes in pieces.
 const MOST: usize = 256;
 /// What one pedal takes: until the program says it, it is that of a plugin just put.
 const PEDAL: u32 = 192;
@@ -290,15 +290,16 @@ impl Engine {
         true
     }
 
-    fn latency(&self, rate: f64, most: i32) -> u32 {
-        let (rate, most) = (whole(rate), part(most));
-        let late = |most: usize| ((most | 1) + 63) as f64 + f64::from(self.shared.delay.load(Relaxed));
+    fn latency(&self, rate: f64) -> u32 {
+        let rate = whole(rate);
+        // (the program computes each block before it answers: only the pedals are late, whatever the blocks)
+        let late = self.shared.delay.load(Relaxed);
         if rate == RATE {
-            return late(most) as u32;
+            return late;
         }
         let there = Rate::delay(rate, RATE) as f64;
         let back = Rate::delay(RATE, rate) as f64;
-        (there + (late(most_there(rate, most)) + back) * rate as f64 / RATE as f64).round() as u32
+        (there + (f64::from(late) + back) * rate as f64 / RATE as f64).round() as u32
     }
 }
 
@@ -481,8 +482,8 @@ pub unsafe extern "C" fn engine_process(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn engine_latency(e: *const Engine, rate: f64, most: i32) -> u32 {
-    (*e).latency(rate, most)
+pub unsafe extern "C" fn engine_latency(e: *const Engine, rate: f64) -> u32 {
+    (*e).latency(rate)
 }
 #[no_mangle]
 pub unsafe extern "C" fn engine_state(
@@ -533,6 +534,14 @@ mod tests {
             line.write_all(&all)?;
         }
         Ok(())
+    }
+
+    /// The program answers each block with its own sound: only the pedals are late, and at other rates what
+    /// the two conversions take too.
+    #[test]
+    fn it_is_as_late_as_the_pedals() {
+        let e = Engine::new();
+        assert_eq!([48_000., 44_100., 96_000.].map(|rate| e.latency(rate)), [PEDAL, 267, 512]);
     }
 
     #[test]
