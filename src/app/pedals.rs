@@ -743,6 +743,7 @@ impl App {
         }
         self.clear(&mut s, i);
         let gone = s.pedals.remove(i);
+        s.pedals[0].chain = false; // (nothing feeds the first one)
         // (its place may be somebody else's next)
         let _ = self.orders.send(Order::Nam(gone.place, Box::default()));
         if let [p] = &mut s.pedals[..] {

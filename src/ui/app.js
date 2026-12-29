@@ -10,6 +10,8 @@ const make = (tag, props = {}, ...inside) => {
   el.append(...inside);
   return el;
 };
+// (only when it changes: a click is lost on a button whose text is put anew under it)
+const write = (el, text) => { if (el.textContent !== text) el.textContent = text };
 const svg = (tag, props) => {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
@@ -242,6 +244,7 @@ function goOn(id, front) {
   if (state.mode === "parallel" && pedals.length > 1 || !next && pedals.length >= state.most) return void (front && note("info", here));
   note("info", here + " La cadena puede seguir en otra pedalera, en mono y con unos 5 ms más de retardo.", "",
     next ? ["Ir a la siguiente", () => frames.has(next.id) && show(next.id)] : ["Seguir en otra", async () => {
+      if (state.pedals.at(-1)?.id !== id) return; // (the note stays, and there may be another one behind by now)
       if (state.mode === "parallel") await send("mode", { mode: "series" });
       const answer = await send("pedal/continue", { id });
       if (answer.id) wanted = answer.id;
@@ -319,7 +322,7 @@ function renderPedals() {
     if (tabs.children[i] !== tab) tabs.insertBefore(tab, tabs.children[i]);
     tab.className = "tab " + p.state;
     // (where a chain goes on, what tells it apart is that: the bank is in its tip)
-    tab.querySelector("span").textContent = p.chain && i && state.mode === "series" ? "↳ " + (/\((sigue[^)]*)\)$/.exec(p.bank)?.[1] ?? "sigue") : p.bank;
+    write(tab.querySelector("span"), p.chain && i && state.mode === "series" ? "↳ " + (/\((sigue[^)]*)\)$/.exec(p.bank)?.[1] ?? "sigue") : p.bank);
     tab.title = p.text || `Pedalera ${i + 1}, banco «${p.bank}». Otro clic: sus bancos.`;
   });
   if (frames.has(wanted)) { show(wanted); wanted = 0 }
@@ -481,7 +484,7 @@ function slot(pedal, s, first) {
   const its = (what, more = {}) => send("nam/" + what, { pedal: pedal.id, slot: s.id, ...more });
   const fader = (name, field) => {
     const out = make("output");
-    const range = make("input", { type: "range", name: field, min: -20, max: 20, step: 1, data: { "aria-label": `${name} de ${s.name}` } });
+    const range = make("input", { type: "range", name: field, min: -20, max: 20, step: 1, data: { "aria-label": `${name} de ${s.name}`, "data-what": field } });
     range.oninput = () => {
       out.textContent = decibels(+range.value);
       range.setAttribute("aria-valuetext", out.textContent);
@@ -501,7 +504,7 @@ function slot(pedal, s, first) {
 
 function renderSlots() {
   const pedal = state.pedals.find(p => p.id === front), slots = pedal?.nam || [];
-  $("nam").textContent = slots.length ? `NAM ${slots.length}` : "NAM";
+  write($("nam"), slots.length ? `NAM ${slots.length}` : "NAM");
   // (the list is made anew when it changes: the focus goes back to where it was)
   const held = document.activeElement?.closest("#slots li"), what = document.activeElement?.dataset.what;
   refill($("slots"), [front, slots.map(s => [s.id, s.name, s.error])], () => slots.map((s, i) => slot(pedal, s, !i)));
@@ -510,7 +513,7 @@ function renderSlots() {
     const s = slots.find(s => s.id === +li.dataset.id);
     const on = li.querySelector(".head button");
     on.setAttribute("aria-checked", s.on);
-    on.textContent = s.on ? "Activa" : "Apagada";
+    write(on, s.on ? "Activa" : "Apagada");
     for (const range of li.querySelectorAll("input")) if (document.activeElement !== range) {
       range.value = s[range.name];
       range.nextElementSibling.textContent = decibels(s[range.name]);
@@ -545,7 +548,7 @@ function renderSheet() {
   $("of-pedal").textContent = s.of_pedal;
   $("of-pedal").hidden = !s.of_pedal;
   $("retry").hidden = s.state !== "error" && s.cards.length > 0;
-  $("retry").textContent = s.cards.length ? "Volver a intentar" : "Volver a buscar tarjetas";
+  write($("retry"), s.cards.length ? "Volver a intentar" : "Volver a buscar tarjetas");
   $("card-panel").hidden = s.state !== "on";
   $("first-words").hidden = !state.first;
 
@@ -575,7 +578,7 @@ function renderSheet() {
   }[state.plugin] || ["", ""];
   for (const el of document.querySelectorAll(".of-plugin")) el.hidden = !words;
   $("plugin-text").textContent = words;
-  $("plugin").textContent = button;
+  write($("plugin"), button);
   $("plugin").hidden = !button;
   $("check-news").checked = u.check;
   $("look-news").disabled = $("update-file").disabled = !!u.job;
@@ -731,7 +734,7 @@ function renderInstall() {
   $("install-title").textContent = job ? "Instalando UltraRig" : "Esta pedalera está vacía";
   $("install-text").textContent = job ? job.text
     : "Instálale UltraRig, una sola vez. Desde entonces la app se abre directamente en su editor, lista para tocar.";
-  $("from-web").textContent = u.news ? `Descargar e instalar UltraRig ${u.news.label}` : "Descargar e instalar UltraRig";
+  write($("from-web"), u.news ? `Descargar e instalar UltraRig ${u.news.label}` : "Descargar e instalar UltraRig");
   const part = job ? job.part : 0;
   display(job ? String(Math.min(99, Math.floor(100 * part))).padStart(2, " ") : "--");
   lights(Math.floor(12 * part), !!job);
@@ -740,7 +743,7 @@ function renderInstall() {
 function renderNews() {
   const { job, news } = state.ultrarig;
   $("news").hidden = state.phase === "install" || !(job || news);
-  $("news").textContent = job?.asks ? "Terminar la actualización" : job ? `Instalando… ${number(100 * job.part)} %` : `${news?.label[0].toUpperCase()}${news?.label.slice(1)} ${news?.again ? "corregida" : "disponible"}`;
+  write($("news"), job?.asks ? "Terminar la actualización" : job ? `Instalando… ${number(100 * job.part)} %` : `${news?.label[0].toUpperCase()}${news?.label.slice(1)} ${news?.again ? "corregida" : "disponible"}`);
 }
 
 /* ---- what there is, whenever it changes ---- */
@@ -750,7 +753,7 @@ function renderHealth() {
   const [text, look] = s.state === "on" ? (s.load > 0.85 ? ["Al límite", "bad"] : [`${number(s.delay.total, 1)} ms`, ""])
     : s.state === "starting" ? ["Abriendo…", "busy"] : s.state === "error" ? ["Sin sonido", "bad"]
     : [state.daw ? "Parado" : "Sin tarjeta", "busy"];
-  h.textContent = text;
+  write(h, text);
   h.title = state.daw && s.text || "Retardo de la guitarra a los altavoces";
   h.className = look;
 }

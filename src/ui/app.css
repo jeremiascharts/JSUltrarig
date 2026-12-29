@@ -72,8 +72,8 @@ button.quiet:hover:not(:disabled) { color: var(--text); background: var(--field)
 #news:hover { background: var(--gold2) }
 
 /* A fader with its level under it: what goes in, what comes out. */
-/* (the faders take the room there is, so that the names of the pedals are never squeezed for them) */
-.fader { display: flex; align-items: center; gap: 9px; flex: 9999 1 128px; max-width: 256px; min-width: 128px; padding: 0 10px; color: var(--soft); touch-action: none }
+/* (the faders take the room left over, and never less than what is in them: the names of the pedals give way last) */
+.fader { display: flex; align-items: center; gap: 9px; flex: 9999 1 128px; max-width: 256px; padding: 0 10px; color: var(--soft); touch-action: none }
 .fader .way { position: relative; flex: 1; min-width: 44px; height: 24px }
 .fader .way::before { content: ""; position: absolute; inset: 8px 0 auto; height: 2px; background: var(--line2) }
 .fader .home { position: absolute; top: 4px; width: 1px; height: 10px; background: var(--line2) }
