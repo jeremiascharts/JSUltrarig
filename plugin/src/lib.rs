@@ -375,11 +375,12 @@ impl Engine {
         let worked = !back && self.stop();
         // (only the switches that the project set are for the program: what it keeps says all the rest)
         self.shared.own_scene.store(values[10] > 0, Relaxed);
-        let own = self.shared.own_nam.swap(values[11].into(), Relaxed);
+        // (the switches that the project set, now or in what is given)
+        let own = self.shared.own_nam.swap(values[11].into(), Relaxed) | u32::from(values[11]);
         for (id, (value, most)) in values.into_iter().zip(MOST_OF).enumerate() {
             let value = u32::from(value).min(most);
             self.shared.shown[id].store(value, Relaxed);
-            // (given back, what is still to be told stays so, and a switch that the project had set goes back too)
+            // (given back, what is still to be told stays so, and such a switch goes back too)
             let to = if back && id > 1 && own >> (id - 2) & 1 == 1 { value | NEW } else { value };
             let _ = self.shared.params[id]
                 .fetch_update(Relaxed, Relaxed, |was| (!back || was & !NEW != value).then_some(to));
@@ -817,6 +818,12 @@ mod tests {
         // one that it moves after that is the program's again
         e.shared.report("2 3 2 3", &mut fresh);
         assert_eq!(own(), 0b01);
+        // and if the state from before that comes back, so does what the project had set in it
+        let state = e.state();
+        e.shared.report("2 3 2 2", &mut fresh);
+        assert_eq!(own(), 0);
+        assert!(e.set_state(&state));
+        play();
         // and with nothing kept there are none: 1.6 would take them for what the program keeps
         lock(&e.shared.kept).clear();
         assert_eq!(e.state(), PEDAL.to_le_bytes());
@@ -824,7 +831,7 @@ mod tests {
         // (which, and its value)
         let word = |id: u32, value: u32| id << 8 | value;
         let all = [(0, 5), (1, 2), (2, 0), (3, 1), (0, 6), (1, 2), (0, 8), (1, 3), (2, 0), (3, 1), (0, 2), (1, 3),
-            (2, 1), (2, 0), (2, 0), (3, 1)];
+            (2, 1), (2, 0), (2, 0), (3, 1), (2, 1)];
         let all = all.map(|(id, value)| word(id, value));
         assert_eq!(program.join().unwrap(), all);
     }

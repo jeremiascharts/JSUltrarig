@@ -1,4 +1,4 @@
-JS UltraRig 1.7.0 | 29 de diciembre de 2026
+JS UltraRig 1.8.0 | 29 de diciembre de 2026
 Medido en un Mac (Apple M3), en ARM64 y en x86-64 (Rosetta), con los archivos oficiales de UltraRig
 alpha 15 y 14.1. La velocidad, también en cuatro PC de los que presta GitHub. La app para Mac, además, en
 dos Mac de GitHub, y el plugin en un Mac y un Windows suyos. Lo de la tarjeta ASIO y la ventana de Windows,
@@ -6,19 +6,18 @@ con un PC simulado y la 1.0.0: la 1.1.0 sólo cambia el motor, la 1.2.0 añade e
 la 1.4.0, la pedalera de verdad como tarjeta, la 1.4.1, las cadenas de más de 10 bloques y las esperas del
 editor en el Mac, la 1.5.0, que la pedalera se calle lleve el programa que lleve, y también con el plugin,
 la 1.5.1, más sitio en las cadenas con efectos puestos en mono y el aviso del permiso del micrófono, la
-1.6.0, las ranuras NAM y seguir la cadena en otra pedalera, y la 1.7.0, el multiefectos, las capturas por
-preset y el disco para el Mac.
+1.6.0, las ranuras NAM y seguir la cadena en otra pedalera, la 1.7.0, el multiefectos, las capturas por
+preset y el disco para el Mac, y la 1.8.0, menos retardo en el DAW y la automatización.
 En el Acer no hay medidas (al final). No se ha comparado con una Tank-G real.
 
 ========================================================================
 Pruebas automáticas · ARM64 y x86-64
 
 Motor (fm1-core, fm1-isa, fm1-soc)                333 en ARM64, 335 en x86-64
-App                                               114 (desde la 1.6.0, sólo en el Mac)
-Plugin                                            2
-App con el firmware de verdad                     7 con la alpha 15 (la 14.1, sin repetir desde la 1.5.1)
+App                                               116 (desde la 1.6.0, sólo en el Mac)
+Plugin                                            4
+App con el firmware de verdad                     10 con la alpha 15 (la 14.1, sin repetir desde la 1.5.1)
 App entera, usada como la usa su página           14
-(Las del motor no se han repetido desde la 1.6.0: la 1.7.0 no lo cambia.)
 Programas al azar, compilados contra el
   intérprete, en x86-64                           unos 186.000 en la 1.0.0 y 48.000 en la 1.1.0
 
@@ -342,6 +341,18 @@ de la app comprobada.
 
 Sin probar: con ningún multiefectos de verdad, la puerta con una guitarra, con capturas de verdad, en Windows
 con tarjeta y en el Acer.
+
+========================================================================
+Menos retardo en el DAW y automatización · 1.8.0
+
+El programa calcula cada bloque antes de contestarlo: con la alpha 15 el plugin declara 192 muestras (4 ms a
+48 kHz) por pedalera, con cualquier búfer, y con el firmware de verdad el sonido llega justo ahí, en ARM64 y
+en x86-64. Con el firmware de verdad detrás de un plugin de mentira, el preset, la escena y las capturas que
+pide el DAW llegan a las pedaleras sin guardarse en las capturas. Que lo fijado por el DAW vuelva al reabrir
+el proyecto, probado con un programa de mentira. pluginval, en su nivel 10, sólo señala una interfaz de
+VST3 que el plugin no tenía ya antes.
+
+Sin probar: en Live ni en ningún otro DAW (VST3 ni AU), en Windows dentro de un DAW y en el Acer.
 
 ========================================================================
 Lo que se sabe del Acer (procesador Intel, unos 8 GB, Windows 11)
