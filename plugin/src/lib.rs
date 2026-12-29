@@ -24,6 +24,8 @@ use std::{
 const RATE: usize = 48_000;
 /// The frames asked for at once, at the most: a longer block of the project's goes in pieces.
 const MOST: usize = 256;
+/// What the program takes for a block of the project's, at the most.
+const LONGEST: usize = 2048;
 /// What one pedal takes: until the program says it, it is that of a plugin just put.
 const PEDAL: u32 = 192;
 /// How long a block waits for its sound; and, with time, for the program to begin.
@@ -76,6 +78,8 @@ struct Shared {
     shown: [AtomicU32; 10],
     /// The scene is one that the project asked for, not one that the program moved to.
     own_scene: AtomicBool,
+    /// As bits, the captures whose switch the project set. The program doesn't save that: one that begins is told.
+    own_nam: AtomicU32,
     page: Mutex<Page>,
     /// It leaves when this is closed.
     pipe: Mutex<Option<ChildStdin>>,
@@ -201,6 +205,7 @@ impl Shared {
             if let Some(report) = line.strip_prefix("p ") {
                 self.report(report, &mut said);
             } else if line.starts_with("http://") {
+                self.remind();
                 *lock(&self.line) = ask(&line, "sound").ok();
                 *lock(&self.page) = Page::Is(line);
             } else if let Some((delay, n)) = line.split_once(' ').and_then(|(d, n)| Some((d.parse().ok()?, n.parse().ok()?))) {
@@ -236,10 +241,19 @@ impl Shared {
         if id == 1 && set.is_ok() {
             self.own_scene.store(value > 0, Relaxed);
         }
+        if id > 1 && set.is_ok() {
+            self.own_nam.fetch_or(1 << (id - 2), Relaxed);
+        }
         // (another preset has other scenes: the one the project asked for is asked for again)
         if id == 0 && value > 0 && set.is_ok() && self.own_scene.load(Relaxed) {
             self.params[1].fetch_or(NEW, Relaxed);
         }
+    }
+
+    /// A program that begins doesn't know of the switches that the project set: they go with the next block.
+    fn remind(&self) {
+        let own = self.own_nam.load(Relaxed);
+        (0..8).filter(|k| own >> k & 1 == 1).for_each(|k| _ = self.params[2 + k].fetch_or(NEW, Relaxed));
     }
 
     /// Where the program says they are (`p preset scene captures bits`): each parameter follows where that is
@@ -255,13 +269,18 @@ impl Shared {
                 _ if id - 2 < captures as usize => bits >> (id - 2) & 1,
                 _ => continue,
             };
-            if was.replace(is) == Some(is) || is > MOST_OF[id] || id < 2 && is == 0 {
+            let before = was.replace(is);
+            if before == Some(is) || is > MOST_OF[id] || id < 2 && is == 0 {
                 continue;
             }
             let follows = |now: u32| (now & NEW == 0 && now != is && (id > 1 || now > 0)).then_some(is);
             if self.params[id].fetch_update(Relaxed, Relaxed, follows).is_ok() {
                 if id == 1 {
                     self.own_scene.store(false, Relaxed); // (another preset opens on its own again)
+                }
+                // (a hand moved it in the program; what one says at first may be from before it heard)
+                if id > 1 && before.is_some() {
+                    self.own_nam.fetch_and(!(1 << (id - 2)), Relaxed);
                 }
                 self.shown[id].store(is, Relaxed);
                 self.news.fetch_or(PARAMS, Relaxed);
@@ -333,10 +352,11 @@ impl Engine {
         let kept = lock(&self.shared.kept);
         let mut state = [&self.shared.delay.load(Relaxed).to_le_bytes()[..], &kept].concat();
         let values: [u8; 10] = std::array::from_fn(|id| self.shared.shown[id].load(Relaxed) as u8);
+        let own = self.shared.own_nam.load(Relaxed) as u8;
         // (with nothing kept, 1.6 would take them for that)
-        if !kept.is_empty() && values != [0; 10] {
+        if !kept.is_empty() && (values != [0; 10] || own != 0) {
             state.extend(values);
-            state.push(self.shared.own_scene.load(Relaxed).into());
+            state.extend([self.shared.own_scene.load(Relaxed).into(), own]);
             state.extend(MARK);
         }
         state
@@ -344,27 +364,30 @@ impl Engine {
 
     fn set_state(&self, state: &[u8]) -> bool {
         let Some((delay, kept)) = state.split_first_chunk() else { return false };
-        // (the ten values, and whether the scene is the project's)
-        let (kept, values) = match kept.strip_suffix(MARK).and_then(|k| k.split_last_chunk::<11>()) {
+        // (the ten values, whether the scene is the project's, and which switches are)
+        let (kept, values) = match kept.strip_suffix(MARK).and_then(|k| k.split_last_chunk::<12>()) {
             Some((kept, values)) => (kept, *values),
-            None => (kept, [0; 11]),
+            None => (kept, [0; 12]),
         };
         // (hosts give back what they have just been given)
         let back = self.shared.same.load(Relaxed) && *lock(&self.shared.kept) == kept;
         // (one that isn't the same goes first: what it says as it goes would move them)
         let worked = !back && self.stop();
-        // (nothing of this is for the program: what it keeps says where it is)
+        // (only the switches that the project set are for the program: what it keeps says all the rest)
         self.shared.own_scene.store(values[10] > 0, Relaxed);
+        let own = self.shared.own_nam.swap(values[11].into(), Relaxed);
         for (id, (value, most)) in values.into_iter().zip(MOST_OF).enumerate() {
             let value = u32::from(value).min(most);
             self.shared.shown[id].store(value, Relaxed);
-            // (given back, what is still to be told stays so)
+            // (given back, what is still to be told stays so, and a switch that the project had set goes back too)
+            let to = if back && id > 1 && own >> (id - 2) & 1 == 1 { value | NEW } else { value };
             let _ = self.shared.params[id]
-                .fetch_update(Relaxed, Relaxed, |was| (!back || was & !NEW != value).then_some(value));
+                .fetch_update(Relaxed, Relaxed, |was| (!back || was & !NEW != value).then_some(to));
         }
         if back {
             return true;
         }
+        self.shared.remind();
         *lock(&self.shared.kept) = kept.into();
         self.shared.same.store(true, Relaxed);
         if self.shared.delay.swap(u32::from_le_bytes(*delay), Relaxed) != u32::from_le_bytes(*delay) {
@@ -437,7 +460,7 @@ impl Sound {
             }
             Some((there, _)) => {
                 there.turn(input, &mut self.asked);
-                most_there(self.rate, most)
+                most_there(self.rate, most).min(LONGEST)
             }
         };
         let n = self.asked.len();
@@ -543,7 +566,9 @@ pub unsafe extern "C" fn engine_process(
     outs: i32,
     n: i32,
 ) {
-    let (e, offline, most, n) = (&*e, offline != 0, part(most), n.max(0) as usize);
+    // (the pedals take it in pieces; what the DAW waits for is its whole block)
+    let (block, most) = ((most.max(1) as usize).min(LONGEST), part(most));
+    let (e, offline, n) = (&*e, offline != 0, n.max(0) as usize);
     let Ok(mut sound) = e.sound.try_lock() else {
         // (it is leaving)
         return (0..outs as usize).for_each(|k| (*out.add(k)).write_bytes(0, n));
@@ -571,7 +596,7 @@ pub unsafe extern "C" fn engine_process(
             1 => of(0, i),
             _ => (of(0, i) + of(1, i)) / 2.,
         });
-        sound.turn(guitar, most, offline, &e.shared.params);
+        sound.turn(guitar, block, offline, &e.shared.params);
         for i in 0..m {
             let [l, r] = [0, 1].map(|side| sound.made[side][i]);
             match outs {
@@ -766,20 +791,40 @@ mod tests {
         assert!(e.set_state(&[&PEDAL.to_le_bytes()[..], b"other"].concat()));
         assert_eq!((shown(), e.state().len()), (vec![0; 4], 4 + 5));
         play();
-        // restoring one with them tells nothing, and they are shown
+        // restoring one with them tells only the switches that the project set, and they are shown
         assert!(e.set_state(&state));
         play();
         assert_eq!(shown(), [8, 3, 0, 1]);
         // (and the scene is still the project's)
         e.shared.ask(0, 2);
         play();
+        // given back, a switch that it had set goes back too
+        let state = e.state();
+        e.shared.ask(2, 1);
+        play();
+        assert!(e.set_state(&state));
+        play();
+        // a program that begins is told of them, and what it says at first doesn't make them its own
+        e.shared.remind();
+        play();
+        let own = || {
+            let state = e.state();
+            state[state.len() - MARK.len() - 1]
+        };
+        let mut fresh = [None; 10];
+        e.shared.report("2 3 2 1", &mut fresh);
+        assert_eq!(own(), 0b11);
+        // one that it moves after that is the program's again
+        e.shared.report("2 3 2 3", &mut fresh);
+        assert_eq!(own(), 0b01);
         // and with nothing kept there are none: 1.6 would take them for what the program keeps
         lock(&e.shared.kept).clear();
         assert_eq!(e.state(), PEDAL.to_le_bytes());
         drop(e);
         // (which, and its value)
         let word = |id: u32, value: u32| id << 8 | value;
-        let all = [(0, 5), (1, 2), (2, 0), (3, 1), (0, 6), (1, 2), (0, 8), (1, 3), (0, 2), (1, 3)];
+        let all = [(0, 5), (1, 2), (2, 0), (3, 1), (0, 6), (1, 2), (0, 8), (1, 3), (2, 0), (3, 1), (0, 2), (1, 3),
+            (2, 1), (2, 0), (2, 0), (3, 1)];
         let all = all.map(|(id, value)| word(id, value));
         assert_eq!(program.join().unwrap(), all);
     }

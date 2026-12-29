@@ -42,9 +42,9 @@ La app trae el plugin, y lo instala el botón «Instalar el plugin» de sus Ajus
 
 - **Usa el UltraRig de la app,** así que ella tiene que estar en ese ordenador, con UltraRig instalado.
 - **Los presets, las pedaleras y sus bancos se guardan con el proyecto.** La primera vez son los de la app, y desde ahí ninguno toca los del otro. Lo que esté sin guardar en el editor no va con el proyecto.
-- **El retardo se lo dice al DAW,** que lo descuenta. Es sólo el de UltraRig: a 48 kHz, 192 muestras (4 ms) con una pedalera, sea cual sea el búfer, y en serie cada una suma las suyas. Eso es con la alpha 15: con otra versión son las de esa versión y 64 más (1,3 ms) por pedalera, porque sólo con la alpha 15 está comprobado que el sonido se puede sacar antes sin cambiar ni una muestra. Es lo que tarda un preset con captura; UltraRig tarda 64 menos (1,3 ms) sin ella, y 64 más en los primeros 17 segundos. A otra frecuencia, el plugin la convierte, y eso añade hasta 2 ms.
+- **El retardo se lo dice al DAW,** que lo descuenta. Es sólo el de UltraRig: a 48 kHz, 192 muestras (4 ms) con una pedalera, sea cual sea el búfer, y en serie cada una suma las suyas. Eso es con la alpha 15: con otra versión son las de esa versión y 64 más (1,3 ms) por pedalera en serie (en paralelo, 64 en total), porque sólo con la alpha 15 está comprobado que el sonido se puede sacar antes sin cambiar ni una muestra. Es lo que tarda un preset con captura; UltraRig tarda 64 menos (1,3 ms) sin ella, y 64 más en los primeros 17 segundos. A otra frecuencia, el plugin la convierte, y eso añade hasta 2 ms.
 - **Cada plugin es una pedalera entera** y ocupa un núcleo del procesador.
-- **Desde el DAW se automatizan** el preset, la escena y las ocho primeras capturas NAM (en el orden en que se ven, de la primera pedalera a la última), y con su mapeo MIDI se asignan a un controlador. «Sin cambio» deja la pedalera como está; con varias, el preset y la escena van a todas. Lo que el DAW active o apague de una captura no se guarda, y deja de mandar al tocar su interruptor. Lo que se cambia en la ventana del plugin se ve en los parámetros, pero no se graba como automatización. Al cambiar de preset hay un silencio muy corto y se pierde lo que no esté guardado: conviene poner el cambio un poco antes.
+- **Desde el DAW se automatizan** el preset, la escena y las ocho primeras capturas NAM (en el orden en que se ven, de la primera pedalera a la última), y con su mapeo MIDI se asignan a un controlador. «Sin cambio» deja la pedalera como está; con varias, el preset y la escena van a todas. Lo que el DAW active o apague de una captura se guarda en su proyecto, no en la captura, y deja de mandar al tocar su interruptor. Lo que se cambia en la ventana del plugin se ve en los parámetros (el preset y la escena, sólo si no están en «Sin cambio»), pero no se graba como automatización. Al cambiar de preset hay un silencio muy corto y se pierde lo que no esté guardado: conviene poner el cambio un poco antes.
 - El MIDI de la pista no llega al plugin. No hay versión AAX (Pro Tools): Avid exige su propia firma.
 
 ### Con tu pedalera
@@ -209,7 +209,7 @@ cargo test --locked --workspace --release
 python3 tests/app.py target/release/js-ultrarig-virtual PAQUETES
 
 # Además, con el firmware de verdad
-ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig:: app::daw
+ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig:: app::real app::daw
 ```
 
 Pasan las 333 pruebas del motor (335 en x86-64), las 114 de la app, las 2 del plugin, las 14 de la app entera y las 7 con el firmware de verdad (alpha 15). [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.

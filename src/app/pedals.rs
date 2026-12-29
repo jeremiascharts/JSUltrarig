@@ -261,6 +261,14 @@ fn gone() -> String {
 }
 
 impl State {
+    /// The automation goes by number: each capture takes what is said of its own, and does it.
+    fn number_captures(&mut self, orders: &Sender<Order<On>>) {
+        let mut said = self.daw.into_iter();
+        for p in &mut self.pedals {
+            p.nam.iter_mut().for_each(|c| c.daw = said.next().flatten());
+            p.sync(orders);
+        }
+    }
     fn find(&self, id: usize) -> Result<usize, String> {
         self.pedals.iter().position(|p| p.id == id).ok_or_else(gone)
     }
@@ -492,6 +500,7 @@ impl App {
             p.nam.push(Capture { id, its: Nam { file: name, set }, error: String::new(), daw: None });
             i
         };
+        s.number_captures(&self.orders);
         self.read_captures(&mut s, i);
         self.keep(&mut s);
         Ok(())
@@ -522,12 +531,18 @@ impl App {
     pub fn set_nam(&self, id: usize, slot: usize, on: Option<bool>, input: Option<i32>, output: Option<i32>) -> Result<(), String> {
         let mut s = self.lock();
         let (i, k) = Self::find_nam(&s, id, slot)?;
+        // (its switch is the hand's again)
+        if on.is_some() {
+            let number = k + s.pedals[..i].iter().map(|p| p.nam.len()).sum::<usize>();
+            if let Some(said) = s.daw.get_mut(number) {
+                *said = None;
+            }
+        }
         let p = &mut s.pedals[i];
         let was = p.has(&p.nam[k]);
         let (input, output) = (input.unwrap_or(was.input), output.unwrap_or(was.output));
         let set = nam::Set { on: on.unwrap_or(was.on), input, output };
         p.nam[k].its.set.put(p.follow, &p.bank, p.at, set);
-        // (its switch is the hand's again)
         p.nam[k].daw = p.nam[k].daw.filter(|_| on.is_none());
         let _ = self.orders.send(Order::NamSet(p.place, slot, p.does(&p.nam[k])));
         self.keep(&mut s);
@@ -561,17 +576,12 @@ impl App {
 
     /// What the project's automation says of the switch of the capture number `k`, counting along the pedals.
     /// Nothing, if there is none.
-    pub fn daw_nam(&self, mut k: usize, on: bool) {
+    pub fn daw_nam(&self, k: usize, on: bool) {
         let mut s = self.lock();
-        for i in 0..s.pedals.len() {
-            let p = &mut s.pedals[i];
-            let n = p.nam.len();
-            if let Some(c) = p.nam.get_mut(k) {
-                c.daw = Some(on);
-                s.pedals[i].sync(&self.orders);
-                return self.tell(&mut s);
-            }
-            k -= n;
+        if let Some(said) = s.daw.get_mut(k) {
+            *said = Some(on);
+            s.number_captures(&self.orders);
+            self.tell(&mut s);
         }
     }
 
@@ -600,6 +610,7 @@ impl App {
         let (i, k) = Self::find_nam(&s, id, slot)?;
         if k > 0 {
             s.pedals[i].nam.swap(k, k - 1);
+            s.number_captures(&self.orders);
             self.read_captures(&mut s, i);
             self.keep(&mut s);
         }
@@ -610,6 +621,7 @@ impl App {
         let mut s = self.lock();
         let (i, k) = Self::find_nam(&s, id, slot)?;
         s.pedals[i].nam.remove(k);
+        s.number_captures(&self.orders);
         self.read_captures(&mut s, i);
         self.keep(&mut s);
         Ok(())
@@ -888,6 +900,7 @@ impl App {
         s.pedals[0].chain = false; // (nothing feeds the first one)
         // (its place may be somebody else's next)
         let _ = self.orders.send(Order::Nam(gone.place, Box::default()));
+        s.number_captures(&self.orders);
         if let [p] = &mut s.pedals[..] {
             // (silent because the other one was heard: now nothing would be)
             p.level = if p.level <= *settings::LEVEL.start() { 0 } else { p.level };

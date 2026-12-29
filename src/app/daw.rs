@@ -505,6 +505,10 @@ mod tests {
         assert_eq!(saved().nam[0].set.base, nam::Set { input: 3, ..on });
         app.set_nam(id, first, Some(true), None, None).unwrap();
         plays(&[], "p 1 2 2 3");
+        // what the project says goes by number: a capture that is moved takes that of its new one
+        plays(&[(2, 0)], "p 1 2 2 2");
+        app.up_nam(id, of(1)).unwrap();
+        plays(&[], "p 1 2 2 2");
         // written to a file: nothing sounds until the pedal is where it is asked to be
         block(1, &[(0, 2)]);
         assert!(!app.ports[0].going() && app.ports[0].at() == Some([1, -1]), "{:?}", app.ports[0].at());
@@ -552,7 +556,7 @@ mod tests {
         let (two, set) = project("b", &kept);
         assert_eq!((set, ["Uno", "Dos", "Tres"].map(|b| has(&two, b))), (own.clone(), [1, 9, 5]));
         // (the plugin adds its parameters after it, and 1.6 gives the program all of it: it is read all the same)
-        assert_eq!(project("t", &[&kept[..], b"\x03\0\0\0\0\0\0\0\0\0\0JSURPAR\x01"].concat()).1, own);
+        assert_eq!(project("t", &[&kept[..], b"\x03\0\0\0\0\0\0\0\0\0\0\0JSURPAR\x01"].concat()).1, own);
         // with a version that this computer doesn't have, the one it has
         own.version = "alpha16".into();
         std::fs::create_dir_all(one.banks_folder("alpha16")).unwrap();

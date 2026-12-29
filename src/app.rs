@@ -126,6 +126,8 @@ struct State {
     pedals: Vec<Pedal>,
     /// Pedals whose NAM captures are being read.
     loading: usize,
+    /// What a project's automation says of the switches of the captures, by their number along the pedals.
+    daw: [Option<bool>; 8],
     /// The banks somebody has.
     held: Vec<Held>,
     /// The last number given to a pedal, to a start of one or to a holder of a bank.
@@ -287,6 +289,7 @@ impl App {
                 held: Vec::new(),
                 numbers: 0,
                 loading: 0,
+                daw: [None; 8],
                 editors: vec![Default::default(); most],
                 again: 0,
                 news: None,
