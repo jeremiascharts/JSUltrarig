@@ -350,6 +350,52 @@ mod tests {
     }
 
     #[test]
+    fn the_app_takes_the_unit_that_is_its_card_and_lets_it_go() {
+        let _one = lock(&crate::app::tests::ONE);
+        let folder = std::env::temp_dir().join(format!("js-ultrarig-suelta-{}", std::process::id()));
+        let data = folder.join("datos");
+        std::fs::create_dir_all(&data).unwrap();
+        let sound = crate::app::first("GT-1000");
+        let units = BTreeMap::from([("GT1000".to_string(), unit())]);
+        let settings = Settings { sound, units, chosen: true, check: false, ..Default::default() };
+        std::fs::write(data.join(SETTINGS), settings.file()).unwrap();
+        // (no card is opened: that one was the end of the last time)
+        let barred = r#"[{"what":"tarjeta","with":"GT-1000","ends":0,"trying":true}]"#;
+        std::fs::write(data.join(crate::app::GUARD), barred).unwrap();
+
+        let app = App::start(&folder).unwrap();
+        let until = |what: &dyn Fn() -> bool| {
+            let began = Instant::now();
+            while !what() {
+                assert!(began.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until(&|| matches!(app.lock().now, Now::Error(_)));
+        until(&|| lock(&app.units).is_empty());
+        *lock(&OUTS) = vec!["GT".into()];
+        lock(&SAID).clear();
+        let heard = || std::mem::take(&mut *lock(&SAID)).into_iter().map(|(_, m)| m).collect::<Vec<_>>();
+        // the card is said to be well or not, and who looks every so often does the rest
+        let card = |now: Now, words: &[Vec<u8>]| {
+            app.lock().now = now;
+            until(&|| lock(&SAID).len() >= words.len());
+            assert_eq!(heard(), words);
+        };
+        card(Now::Off, &unit().words(true));
+        card(Now::Error("x".into()), &unit().words(false));
+        card(Now::Off, &unit().words(true));
+        app.guard.over(crate::app::CARD);
+        let mut choice = crate::app::first("GT-1000");
+        crate::sound::Owner::may_open(app, &mut choice).unwrap();
+        assert!(choice.unit); // (so it is tried for an echo)
+        app.end();
+        assert_eq!(heard(), unit().words(false));
+        lock(&OUTS).clear();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
     fn it_is_warned_of_while_both_may_be_heard() {
         let tells = [(Told::Nothing, "no se le ha mandado nada"), (Told::Sent, "no hay forma de saber"),
                      (Told::Lost("GT".into()), "con «GT» por MIDI")];

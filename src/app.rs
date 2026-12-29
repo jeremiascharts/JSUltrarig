@@ -864,7 +864,6 @@ impl App {
         if let Some(janitor) = lock(&self.janitor).take() {
             let _ = janitor.join();
         }
-        self.tend_units(); // (the multi-effects are let go, whatever the card does)
         let _ = self.free(|_| true); // (those that couldn't be written, for the last time)
         self.log(&LINK.figures().report());
         self.lock().unsaved.get_or_insert_with(Instant::now);
@@ -880,6 +879,8 @@ impl App {
         }
         self.save(); // (what this session with the card has taught)
         self.guard.end();
+        // (the multi-effects are let go whatever the card does, and last: a MIDI that hangs keeps nothing of the user's)
+        self.tend_units();
     }
 }
 
