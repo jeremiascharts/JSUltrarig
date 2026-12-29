@@ -1,4 +1,5 @@
-"""Build the portable app, with its plugin for DAWs in it: a folder ready to be opened, and its ZIP.
+"""Build the portable app, with its plugin for DAWs in it: a folder ready to be opened, and what is given out,
+a ZIP for Windows and a disk image for a Mac.
 
     python3 package.py [FOLDER]         for Windows
     python3 package.py mac [FOLDER]     for a Mac, on a Mac: both processors in one app
@@ -82,6 +83,39 @@ if any(str(Path.home()).encode() in p.read_bytes() for p in programs + modules):
     raise RuntimeError("The program names a folder of this computer")
 
 
+# The papers of what is in the program, by their place under "licencias".
+papers = {}
+
+
+def notice(folder, *paths):
+    """The papers of something that is in the program."""
+    for path in paths:
+        if not path.is_file():
+            raise RuntimeError(f"Missing notice: {path}")
+        papers[f"licencias/{folder}/{path.name}"] = path.read_bytes()
+
+
+notice(NAME, root / "LICENSE.md")
+notice("fm1-emu", root / "vendor/LICENSE")
+if not MAC:
+    notice("WebView2", *(root / "vendor/webview2" / n for n in ("LICENSE.txt", "NOTICE.txt")))
+for package in meta["packages"]:
+    if package["source"] is None:
+        continue
+    location = Path(package["manifest_path"]).parent
+    found = sorted(
+        p for p in location.iterdir() if p.is_file() and p.name.lower().startswith(("license", "notice", "copying"))
+    )
+    if not found:
+        raise RuntimeError(f"Missing notice for {location.name}")
+    notice(location.name, *found)
+notice("rust", Path(said("rustc", "--print", "sysroot")) / "share/doc/rust/COPYRIGHT-library.html")
+if not MAC and (linker := shutil.which("x86_64-w64-mingw32-clang")):
+    toolchain = Path(linker).resolve().parent.parent
+    runtime = toolchain / "x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt"
+    notice("mingw-w64", *(p for p in (toolchain / "LICENSE.TXT", runtime) if p.is_file()))
+
+
 def make(app, kind, main, about, *others):
     """A bundle as a Mac wants it. Its signature is nobody's: without one Apple silicon runs nothing."""
     inside = app / "Contents"
@@ -134,6 +168,11 @@ def bundle():
         for end, more in (("vst3", {}), ("component", {"AudioComponents": [AUDIO_UNIT]})):
             more["CFBundleIdentifier"] = f"{MAKER}.{end}"
             make(inside / "PlugIns" / f"{NAME}.{end}", "BNDL", modules, more, ("js-ultrarig", programs))
+        # (before it is signed: a Mac calls an app damaged that has more in it than it was signed with)
+        for name, data in papers.items():
+            path = inside / "Resources" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         (inside / "Resources/app.icns").write_bytes(
             b"icns" + struct.pack(">I4sI", size + 16, b"ic08", size + 8) + picture
         )
@@ -167,35 +206,9 @@ else:
         raise RuntimeError("WebView2Loader.dll isn't Microsoft's")
 
 
-def notice(folder, *paths):
-    """The papers of something that is in the program."""
-    for path in paths:
-        if not path.is_file():
-            raise RuntimeError(f"Missing notice: {path}")
-        files[f"licencias/{folder}/{path.name}"] = path.read_bytes()
-
-
-notice(NAME, root / "LICENSE.md")
-notice("fm1-emu", root / "vendor/LICENSE")
-if not MAC:
-    notice("WebView2", *(root / "vendor/webview2" / n for n in ("LICENSE.txt", "NOTICE.txt")))
-for package in meta["packages"]:
-    if package["source"] is None:
-        continue
-    location = Path(package["manifest_path"]).parent
-    found = sorted(
-        p for p in location.iterdir() if p.is_file() and p.name.lower().startswith(("license", "notice", "copying"))
-    )
-    if not found:
-        raise RuntimeError(f"Missing notice for {location.name}")
-    notice(location.name, *found)
-notice("rust", Path(said("rustc", "--print", "sysroot")) / "share/doc/rust/COPYRIGHT-library.html")
-if not MAC and (linker := shutil.which("x86_64-w64-mingw32-clang")):
-    toolchain = Path(linker).resolve().parent.parent
-    runtime = toolchain / "x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt"
-    notice("mingw-w64", *(p for p in (toolchain / "LICENSE.TXT", runtime) if p.is_file()))
-
-files["licencias/SHA256SUMS.txt"] = "".join(f"{digest(d)}  {n}\n" for n, d in files.items()).encode()
+if not MAC:  # (on a Mac they are inside the app, whose signature already vouches for every file)
+    files.update(papers)
+    files["licencias/SHA256SUMS.txt"] = "".join(f"{digest(d)}  {n}\n" for n, d in files.items()).encode()
 
 folder = out / NAME
 if folder.exists():
@@ -210,15 +223,36 @@ for name, data in files.items():
     path.write_bytes(data)
     path.chmod(mode[name])
 
-archive = out / f"{NAME.replace(' ', '-')}-{version}-{'mac' if MAC else 'windows'}.zip"
-with ZipFile(archive, "w", compresslevel=9) as z:
-    for name, data in files.items():
-        info = ZipInfo(f"{NAME}/{name}", time.localtime()[:6])
-        info.compress_type = ZIP_DEFLATED
-        info.external_attr = (0o100000 | mode[name]) << 16
-        z.writestr(info, data)
-with ZipFile(archive) as z:
-    if z.testzip() or any(z.read(f"{NAME}/{n}") != d for n, d in files.items()):
-        raise RuntimeError(f"{archive}: verification failed")
+archive = out / f"{NAME.replace(' ', '-')}-{version}-{'mac.dmg' if MAC else 'windows.zip'}"
+if MAC:
+    # A disk image to drag the app from, onto the link to Applications beside it.
+    (folder / "Aplicaciones").symlink_to("/Applications")
+    subprocess.run(
+        ["hdiutil", "create", "-quiet", "-ov", "-volname", NAME, "-fs", "HFS+", "-format", "UDZO",
+         "-srcfolder", folder, archive],
+        check=True,
+    )
+    with tempfile.TemporaryDirectory() as at:
+        disk = Path(at)
+        subprocess.run(["hdiutil", "attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint", disk, archive],
+                       check=True)
+        try:
+            subprocess.run(["codesign", "--verify", "--strict", "--deep", disk / f"{NAME}.app"], check=True)
+            if os.readlink(disk / "Aplicaciones") != "/Applications" or any(
+                (disk / n).read_bytes() != d for n, d in files.items()
+            ):
+                raise RuntimeError(f"{archive}: verification failed")
+        finally:
+            subprocess.run(["hdiutil", "detach", "-quiet", disk], check=True)
+else:
+    with ZipFile(archive, "w", compresslevel=9) as z:
+        for name, data in files.items():
+            info = ZipInfo(f"{NAME}/{name}", time.localtime()[:6])
+            info.compress_type = ZIP_DEFLATED
+            info.external_attr = (0o100000 | mode[name]) << 16
+            z.writestr(info, data)
+    with ZipFile(archive) as z:
+        if z.testzip() or any(z.read(f"{NAME}/{n}") != d for n, d in files.items()):
+            raise RuntimeError(f"{archive}: verification failed")
 print(folder)
 print(archive, digest(archive.read_bytes()))

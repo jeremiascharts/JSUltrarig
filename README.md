@@ -26,10 +26,10 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 
 ## Usarla
 
-La app está en la [página de descargas](https://github.com/jeremiascharts/JSUltrarig/releases/latest), en un ZIP para cada sistema. También se puede hacer desde el código, como dice [Compilar y probar](#compilar-y-probar). No se instala.
+La app está en la [página de descargas](https://github.com/jeremiascharts/JSUltrarig/releases/latest): un ZIP para Windows y un DMG para Mac. También se puede hacer desde el código, como dice [Compilar y probar](#compilar-y-probar). En Windows no se instala; en el Mac se arrastra a Aplicaciones.
 
 - **Windows** 10 u 11 de 64 bits, y una tarjeta de sonido con su controlador ASIO. Se extrae el ZIP entero y se abre `JS UltraRig.exe`. [LEEME.txt](LEEME.txt) explica los primeros pasos y qué hacer si algo no va bien. El programa no lleva firma digital: si Windows 11 tiene activado el Control inteligente de aplicaciones, no lo deja abrir.
-- **Mac** con macOS 10.13 o posterior, con procesador Intel o de Apple. Vale cualquier tarjeta que macOS reconozca, con entradas y salidas. No lleva la firma de pago de Apple, así que la primera vez hay que permitirla en los Ajustes del Sistema: [LEEME-MAC.txt](LEEME-MAC.txt) dice cómo. El editor de UltraRig necesita un navegador más nuevo que el que traen los sistemas antiguos (en general, macOS 12 y anteriores), y ahí la app lo abre en Chrome.
+- **Mac** con macOS 10.13 o posterior, con procesador Intel o de Apple. Vale cualquier tarjeta que macOS reconozca, con entradas y salidas. Se abre el DMG y se arrastra «JS UltraRig» a «Aplicaciones»; con la app van el plugin y las licencias. No lleva la firma de pago de Apple, así que la primera vez hay que permitirla en los Ajustes del Sistema: [LEEME-MAC.txt](LEEME-MAC.txt) dice cómo. El editor de UltraRig necesita un navegador más nuevo que el que traen los sistemas antiguos (en general, macOS 12 y anteriores), y ahí la app lo abre en Chrome.
 
 En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedalera, con sus bancos, cómo se conectan, la entrada, la salida y el retardo total. Todo lo demás es el editor de UltraRig.
 
@@ -186,7 +186,7 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 python3 package.py mac
 ```
 
-`package.py` deja en `target/` la carpeta de la app, con el plugin dentro, y su ZIP (en `target/mac/` los del Mac). No llevan nada de UltraRig.
+`package.py` deja en `target/` la carpeta de la app, con el plugin dentro, y su ZIP; en `target/mac/`, un DMG con la app, que lleva dentro el plugin y las licencias, y el enlace a Aplicaciones. No llevan nada de UltraRig.
 
 ```sh
 cargo test --locked --workspace --release
@@ -228,7 +228,7 @@ Cada arreglo tiene su prueba.
 - **El código de este proyecto**, incluidos los cambios al emulador de `vendor/tank.patch`, tiene la licencia [PolyForm Noncommercial 1.0.0](LICENSE.md): se puede usar, cambiar y compartir, pero no con fines comerciales.
 - **UltraRig**, su firmware y su editor, es de Manuel Aguirre, con licencia [PolyForm Strict 1.0.0](https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md) y [avisos propios](https://github.com/manuaguirre9/ultrarig/blob/main/NOTICE.md). Permite el uso personal no comercial. No permite modificarlo ni hacer obras basadas en él, y sólo se pueden compartir gratis copias exactas de sus paquetes oficiales, junto con su `LICENSE.md` y su `NOTICE.md`. Este repositorio no contiene nada de UltraRig, y la app se comparte sin la carpeta `datos`.
 - **fm1-emu** es de Joakim Eriksson, licencia MIT, en `vendor/LICENSE`.
-- **nam-rs**, que toca las capturas de las ranuras NAM, licencia MIT. Cada paquete lleva la suya en `licencias`.
+- **nam-rs**, que toca las capturas de las ranuras NAM, licencia MIT. Cada paquete lleva la suya en `licencias` (en el Mac, dentro de la app).
 - **WebView2** es de Microsoft: `vendor/webview2` lleva su cabecera, su biblioteca y su licencia.
 
 No subas los `.bin`, `.fwsc`, `.apk`, `.flash`, `.banco` ni los paquetes: `.gitignore` ya los excluye.

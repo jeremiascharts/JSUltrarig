@@ -12,6 +12,7 @@
 *.dll
 !/vendor/webview2/WebView2Loader.dll
 *.zip
+*.dmg
 *.log
 
 # De sus autores, o de cada pedalera: no se suben

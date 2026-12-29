@@ -4,10 +4,13 @@ UltraRig en el Mac, sin pedalera, o con la tuya de interfaz y botonera.
 
 LA PRIMERA VEZ
 
-1. Arrastra «JS UltraRig» a la carpeta Aplicaciones, o a donde quieras. Sólo la app: el resto de
-   esta carpeta son estas notas y las licencias.
+1. Abre el archivo .dmg y, en la ventana que sale, arrastra «JS UltraRig» sobre «Aplicaciones».
+   Si no sale ninguna ventana, haz clic en «JS UltraRig» en la barra lateral del Finder. Ya está
+   instalada: la tienes en Aplicaciones y en «Apps» (antes, Launchpad). Luego puedes expulsar ese
+   disco y borrar el .dmg.
 
-2. Ábrela. macOS dirá que no puede comprobarla, porque no lleva la firma de pago de Apple:
+2. Ábrela desde Aplicaciones, no desde el disco. macOS dirá que no puede comprobarla, porque no
+   lleva la firma de pago de Apple:
      macOS 15 o posterior:  pulsa «Aceptar» y ve a Ajustes del Sistema, «Privacidad y seguridad».
                             Abajo del todo, «Abrir igualmente».
      macOS 14 o anterior:   haz clic en la app con la tecla Control pulsada, y «Abrir».
@@ -184,8 +187,9 @@ Actualiza siempre desde ahí, no desde la página del editor: esa actualiza peda
 
 ACTUALIZAR LA APP
 
-Ciérrala y pon la nueva en el sitio de la anterior. Tus bancos, tus ajustes y UltraRig se quedan
-como están. macOS vuelve a pedir los permisos de los pasos 2 y 5.
+Ciérrala, abre el .dmg nuevo, arrastra «JS UltraRig» sobre «Aplicaciones» y elige «Reemplazar».
+Tus bancos, tus ajustes y UltraRig se quedan como están. macOS vuelve a pedir los permisos de los
+pasos 2 y 5.
 
 
 SI ALGO NO VA BIEN
@@ -220,9 +224,10 @@ la otra. Si la app ve una carpeta «datos» a su lado, usa ésa. Para empezar de
 La carpeta «datos» del PC con Windows sirve aquí, y al revés: así pasas tus bancos de uno a otro.
 Los bancos que quitas van a «datos/papelera», no se borran.
 
-Si le das la app a alguien, dásela sin «datos»: UltraRig es de su autor, Manuel Aguirre, que lo
-publica gratis para uso personal y no comercial. Cada uno se lo instala. La app se puede usar,
-cambiar y compartir, pero no con fines comerciales: lo dice «licencias/JS UltraRig».
+Si le das la app a alguien, dale el .dmg, o la app sin tu «datos»: UltraRig es de su autor, Manuel
+Aguirre, que lo publica gratis para uso personal y no comercial. Cada uno se lo instala. La app se
+puede usar, cambiar y compartir, pero no con fines comerciales: lo dicen las licencias que lleva
+dentro (clic derecho en la app, «Mostrar contenido del paquete»: Contents, Resources, licencias).
 
 La app sólo usa internet para buscar y descargar UltraRig. La página del editor es la de su
 autor, sin cambios: su botón «Enviar reporte» le escribe a él. No le cuentes ahí los fallos de
