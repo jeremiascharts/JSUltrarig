@@ -169,7 +169,7 @@ fn pedal_heard(is: &real::Is, in_use: bool) -> bool {
 fn warning(pedal: bool, units: &[&Told], daw: bool) -> String {
     let pedal = pedal.then(|| {
         "Puede que oigas dos sonidos, el de tu pedalera y el de JS UltraRig, porque no ha quedado callada: bájale el \
-         volumen o quítale los efectos."
+         volumen y sube «Entrada» lo mismo."
             .to_string()
     });
     let guitar = if daw { "en tu DAW elige para la guitarra" } else { "en «La guitarra entra por» elige" };

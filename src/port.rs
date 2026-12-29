@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(until(&mut pedal).1.len(), 1);
         assert_eq!(until(&mut pedal), (Some(749), vec![Say::Where], 0));
         // nor while its levels are pushed to it, as they are while it is in sight
-        pedal.text = b"@L -205 -240 1/2 0/1 0 1\n".into();
+        pedal.text = b"@L x\n".into();
         assert_eq!(until(&mut pedal).0, Some(2251));
         // it goes, and what it had open is opened again
         port.close(user);
