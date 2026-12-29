@@ -41,7 +41,7 @@ La app trae el plugin, y lo instala el botón «Instalar el plugin» de sus Ajus
 
 - **Usa el UltraRig de la app,** así que ella tiene que estar en ese ordenador, con UltraRig instalado.
 - **Los presets, las pedaleras y sus bancos se guardan con el proyecto.** La primera vez son los de la app, y desde ahí ninguno toca los del otro. Lo que esté sin guardar en el editor no va con el proyecto.
-- **El retardo se lo dice al DAW,** que lo descuenta. Es sólo el de UltraRig: a 48 kHz, 192 muestras (4 ms) con una pedalera, sea cual sea el búfer, y en serie cada una suma las suyas. Es lo que tarda un preset con captura; UltraRig tarda 64 menos (1,3 ms) sin ella, y 64 más en los primeros 17 segundos. A otra frecuencia, el plugin la convierte, y eso añade hasta 2 ms.
+- **El retardo se lo dice al DAW,** que lo descuenta. Es sólo el de UltraRig: a 48 kHz, 192 muestras (4 ms) con una pedalera, sea cual sea el búfer, y en serie cada una suma las suyas. Eso es con la alpha 15: con otra versión son las de esa versión y 64 más (1,3 ms) por pedalera, porque sólo con la alpha 15 está comprobado que el sonido se puede sacar antes sin cambiar ni una muestra. Es lo que tarda un preset con captura; UltraRig tarda 64 menos (1,3 ms) sin ella, y 64 más en los primeros 17 segundos. A otra frecuencia, el plugin la convierte, y eso añade hasta 2 ms.
 - **Cada plugin es una pedalera entera** y ocupa un núcleo del procesador.
 - No se automatiza ni recibe MIDI del DAW. No hay versión AAX (Pro Tools): Avid exige su propia firma.
 
@@ -195,7 +195,7 @@ cargo test --locked --workspace --release
 python3 tests/app.py target/release/js-ultrarig-virtual PAQUETES
 
 # Además, con el firmware de verdad
-ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig::
+ULTRARIG=/ruta/c15i_g_app.json cargo test --locked --release -- --ignored rig:: app::daw
 ```
 
 Pasan las 333 pruebas del motor (335 en x86-64), las 97 de la app, las 2 del plugin, las 12 de la app entera y las 14 con el firmware de verdad. [RESULTADOS.txt](RESULTADOS.txt) guarda el registro.

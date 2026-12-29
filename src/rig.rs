@@ -52,6 +52,13 @@ const FEET: [(u8, u8); 4] = [(0, 10), (7, 9), (7, 7), (7, 6)];
 /// It looks at them once in a while: whatever happens to them has to last this long (in seconds, the inverse).
 const FOOT: u64 = 50;
 
+/// Whether the pedals of that version of UltraRig may be `early`: only if the half that begins to play is all
+/// written by then, which `a_project_gets_what_the_pedal_gives_and_no_later` has to say with its firmware.
+/// shortcut: the versions that have passed it; add one when it does
+pub fn early(version: &str) -> bool {
+    version == "alpha15"
+}
+
 pub struct Rig {
     m: Machine,
     /// Where its memory starts in its flash.
@@ -738,7 +745,7 @@ pub mod tests {
         LINK.set_volume(0.);
         let mut early = Early(on(true), 0);
         let engine = std::thread::spawn(move || LINK.play(&mut early));
-        LINK.open_waiting();
+        LINK.open_waiting(0);
         let (mut got, mut sizes) = (Vec::new(), [1, 64, 7, 256, 255, 100, 3, 128].into_iter().cycle());
         while got.len() < pedal.len() {
             let n = sizes.next().unwrap().min((pedal.len() - got.len()) / 2);

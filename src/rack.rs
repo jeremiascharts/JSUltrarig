@@ -501,13 +501,19 @@ impl<P: Player> live::Pedal for Rack<P> {
 }
 
 /// Frames of delay through `n` pedals of `each`. One after another, each but the first waits a block for
-/// the one before: in a DAW the block that they give early makes up for it.
-pub fn delay(side: bool, n: usize, each: usize, daw: bool) -> usize {
-    match n {
-        0 => 0,
-        _ if side => each,
-        _ => n * each + if daw { 0 } else { (n - 1) * BLOCK },
+/// the one before. `daw`: it plays in a project, and its pedals are early (`rig::early`) or not: the block
+/// that they give early makes up for those waits, and one that isn't comes late by the one queued for it.
+pub fn delay(side: bool, n: usize, each: usize, daw: Option<bool>) -> usize {
+    if n == 0 {
+        return 0;
     }
+    let (n, waits) = if side { (1, 0) } else { (n, n - 1) };
+    let blocks = match daw {
+        None => waits,
+        Some(true) => 0,
+        Some(false) => waits + 1,
+    };
+    n * each + blocks * BLOCK
 }
 
 #[cfg(test)]
@@ -648,12 +654,13 @@ mod tests {
         b.run(SETTLE);
         // each takes a block, and there is another between each two
         b.last_is(5, 84, 84);
-        assert_eq!((delay(false, 3, BLOCK, false), delay(false, 3, BLOCK, true)), (5 * BLOCK, 3 * BLOCK));
+        assert_eq!([None, Some(true), Some(false)].map(|daw| delay(false, 3, BLOCK, daw) / BLOCK), [5, 3, 6]);
         assert_eq!((0..4).map(|i| b.rack.places().owes(i)).collect::<Vec<_>>(), [false, false, false, true]);
         b.orders.send(Order::Side(true)).unwrap();
         b.run(SETTLE);
         b.last_is(1, 12, 36);
-        assert_eq!((delay(true, 3, BLOCK, false), delay(true, 0, BLOCK, false), delay(false, 1, 9, false)), (BLOCK, 0, 9));
+        assert_eq!((delay(true, 3, BLOCK, None), delay(true, 0, BLOCK, None), delay(false, 1, 9, None)), (BLOCK, 0, 9));
+        assert_eq!([Some(true), Some(false)].map(|daw| delay(true, 3, BLOCK, daw) / BLOCK), [1, 2]);
         // one of them to the left, another silent; and no step while they change
         b.orders.send(Order::Gains(3, [1., 0.])).unwrap();
         b.orders.send(Order::Gains(0, [0., 0.])).unwrap();

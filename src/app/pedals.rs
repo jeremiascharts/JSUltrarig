@@ -543,7 +543,7 @@ impl App {
             Err(e) => self.fail(e),
         }));
         // (a DAW waits for each block: it may have it as soon as it begins to play)
-        rig.early = self.in_daw();
+        rig.early = self.in_daw() && crate::rig::early(version);
         rig.go_live(Some(keeper.clone()))?;
         for h in &mut self.lock().held {
             if h.number == hold.1 {

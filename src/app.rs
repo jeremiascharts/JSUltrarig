@@ -187,7 +187,8 @@ impl State {
     /// Frames through all the pedals.
     fn delay(&self, daw: bool) -> usize {
         let set = &self.settings;
-        rack::delay(set.side, self.pedals.len(), set.versions.get(&set.version).map_or(0, |k| k.delay), daw)
+        let each = set.versions.get(&set.version).map_or(0, |k| k.delay);
+        rack::delay(set.side, self.pedals.len(), each, daw.then(|| crate::rig::early(&set.version)))
     }
 }
 
