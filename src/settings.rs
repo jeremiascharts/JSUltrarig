@@ -36,6 +36,73 @@ pub fn nam_file(name: &str) -> bool {
     name.len() > 4 && name.ends_with(".nam") && !name.starts_with('.') && !name.contains(['/', '\\', ':', '\0'])
 }
 
+/// A multi-effects of one's own, whose card is played through: the guitar is plugged into it (`app/units.rs`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unit {
+    pub on: bool,
+    /// The input by which its guitar comes without effects.
+    pub input: usize,
+    /// The MIDI output by which it is told. Empty: none.
+    pub midi: String,
+    /// From 1.
+    pub channel: u8,
+    /// What it is told when it is taken and when it is let go: a program, and a value for the controller `cc`.
+    // shortcut: no bank select; for one with more than 128 presets, CC 0 and 32 go before the program.
+    pub take_program: Option<u8>,
+    pub leave_program: Option<u8>,
+    pub cc: Option<u8>,
+    pub take_value: Option<u8>,
+    pub leave_value: Option<u8>,
+}
+
+impl Default for Unit {
+    fn default() -> Self {
+        Self {
+            on: false,
+            input: 0,
+            midi: String::new(),
+            channel: 1,
+            take_program: None,
+            leave_program: None,
+            cc: None,
+            take_value: None,
+            leave_value: None,
+        }
+    }
+}
+
+impl Unit {
+    /// One of its things, by its name in the file and in the page. None: there is no such one, or it doesn't serve.
+    pub fn set(&mut self, name: &str, v: &Value) -> Option<()> {
+        // (an empty box is null: nothing is told for it)
+        let number = || match v {
+            Value::Null => Some(None),
+            v => v.as_u64().filter(|n| *n <= 127).map(|n| Some(n as u8)),
+        };
+        match name {
+            "on" => self.on = v.as_bool()?,
+            "input" => self.input = v.as_u64().filter(|n| *n <= 255)? as usize,
+            "midi" => self.midi = text(v)?,
+            "channel" => self.channel = v.as_u64().filter(|n| (1..=16).contains(n))? as u8,
+            "take_program" => self.take_program = number()?,
+            "leave_program" => self.leave_program = number()?,
+            "cc" => self.cc = number()?,
+            "take_value" => self.take_value = number()?,
+            "leave_value" => self.leave_value = number()?,
+            _ => return None,
+        }
+        Some(())
+    }
+
+    pub fn json(&self) -> Value {
+        json!({
+            "on": self.on, "input": self.input, "midi": self.midi, "channel": self.channel,
+            "take_program": self.take_program, "leave_program": self.leave_program,
+            "cc": self.cc, "take_value": self.take_value, "leave_value": self.leave_value,
+        })
+    }
+}
+
 /// What is known of an installed version since it was tried.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Known {
@@ -66,6 +133,8 @@ pub struct Settings {
     pub volume: i32,
     /// The MIDI input's name. Empty: none.
     pub midi: String,
+    /// The multi-effects, by the name of their card (`app::key`).
+    pub units: BTreeMap<String, Unit>,
     /// Nobody has seen these settings yet.
     pub first: bool,
     /// New versions are looked for, and when they were for the last time (seconds since 1970).
@@ -97,6 +166,7 @@ impl Default for Settings {
             gain: 0,
             volume: -12,
             midi: String::new(),
+            units: BTreeMap::new(),
             first: true,
             check: true,
             looked: 0,
@@ -144,6 +214,13 @@ impl Settings {
             let delay = k["delay"].as_u64().filter(|n| *n < 48_000).unwrap_or(0) as usize;
             (name.clone(), Known { delay, sum: text(&k["sum"]).unwrap_or_default() })
         };
+        let unit = |(card, u): (&String, &Value)| {
+            let mut unit = Unit::default();
+            for (name, v) in u.as_object().into_iter().flatten() {
+                let _ = unit.set(name, v); // (what makes no sense is as at the start)
+            }
+            (card.clone(), unit)
+        };
         let window = || {
             let n: Vec<i32> = v["window"].as_array()?.iter().filter_map(|n| Some(n.as_i64()? as i32)).collect();
             let [a, b, c, d, how @ 1..=2] = n[..] else { return None };
@@ -159,12 +236,14 @@ impl Settings {
                 input: most("input", 255).unwrap_or(0),
                 output: most("output", 254).unwrap_or(0),
                 buffer: most("buffer", live::MOST).unwrap_or(0),
+                unit: false,
             },
             chosen: v["chosen"].as_bool().unwrap_or(or.chosen),
             reserve: most("reserve", live::RESERVE).unwrap_or(or.reserve),
             gain: within(&v["gain"], &GAIN).unwrap_or(or.gain),
             volume: within(&v["volume"], &VOLUME).unwrap_or(or.volume),
             midi: text(&v["midi"]).unwrap_or_default(),
+            units: v["units"].as_object().unwrap_or(&Map::new()).iter().map(unit).collect(),
             first: v["first"].as_bool().unwrap_or(or.first),
             check: v["check"].as_bool().unwrap_or(or.check),
             looked: v["looked"].as_u64().unwrap_or(0),
@@ -193,6 +272,7 @@ impl Settings {
             "gain": self.gain,
             "volume": self.volume,
             "midi": self.midi,
+            "units": self.units.iter().map(|(card, u)| (card.clone(), u.json())).collect::<Map<_, _>>(),
             "first": self.first,
             "check": self.check,
             "looked": self.looked,
@@ -224,12 +304,27 @@ mod tests {
                 },
             ],
             side: true,
-            sound: Choice { card: "M-Audio AIR 192|4".into(), input: 1, output: 2, buffer: 128 },
+            sound: Choice { card: "M-Audio AIR 192|4".into(), input: 1, output: 2, buffer: 128, unit: false },
             chosen: true,
             reserve: 320,
             gain: -20,
             volume: -60,
             midi: "FootCtrl".into(),
+            units: [(
+                "GT1000".into(),
+                Unit {
+                    on: true,
+                    input: 2,
+                    midi: "GT-1000 «DAW»".into(),
+                    channel: 16,
+                    take_program: Some(127),
+                    leave_program: Some(0),
+                    cc: Some(80),
+                    take_value: Some(127),
+                    leave_value: None,
+                },
+            )]
+            .into(),
             first: false,
             check: false,
             looked: 1_766_850_000,
@@ -247,10 +342,12 @@ mod tests {
         let odd = r#"{"version":3,"versions":[],"pedals":[{"level":0},7,{"bank":"a","level":99,"late":-1,
             "nam":[7,{"file":"../x.nam"},{"file":"a.wav"},{"file":"b.nam","in":99}]}],"side":"sí",
             "card":null,"input":-3,"output":9999,"buffer":99999,"reserve":-1,"gain":21,"volume":"alto",
-            "midi":[],"first":0,"check":2,"looked":-4,"window":[1,2,3,4]}"#;
+            "midi":[],"first":0,"check":2,"looked":-4,"window":[1,2,3,4],
+            "units":{"GT":{"on":1,"input":999,"midi":7,"channel":17,"take_program":128,"cc":-1,"bank":3},"x":3}}"#;
         let b = Nam { file: "b.nam".into(), on: true, input: 0, output: 0 };
         let a = Left { bank: "a".into(), level: 0, pan: 0, late: 0, at: [0; 2], chain: false, nam: vec![b] };
-        let but = Settings { pedals: vec![a], ..Default::default() };
+        let units = ["GT", "x"].map(|card| (card.to_string(), Unit::default())).into();
+        let but = Settings { pedals: vec![a], units, ..Default::default() };
         assert_eq!(Settings::read(odd.as_bytes()), but);
         for no in ["[5,0,1,9,1]", "[0,0,9,9,0]", "[0,0,9,9,3]", "[0,0,9,9]", "[]", "3"] {
             assert_eq!(Settings::read(format!("{{\"window\":{no}}}").as_bytes()).window, None, "{no}");

@@ -120,3 +120,55 @@ int cable_read(uint8_t *to, size_t cap)
     ssize_t n = its.revents & POLLIN ? read(port, to, cap) : 0;
     return n > 0 ? (int)n : -1;
 }
+
+// ---- What `app/units.rs` says to a multi-effects of somebody's, by its own cable
+
+/// What an output is called. Nil: it isn't there.
+static NSString *name_of(MIDIEndpointRef e)
+{
+    CFStringRef name = NULL;
+    SInt32 gone = 0;
+    MIDIObjectGetIntegerProperty(e, kMIDIPropertyOffline, &gone);
+    if (gone || MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &name) != noErr || !name)
+        return nil;
+    return (__bridge_transfer NSString *)name;
+}
+
+// The outputs there are now, a name per line.
+void cable_outs(char *to, size_t cap)
+{
+    @autoreleasepool {
+        NSMutableString *all = [NSMutableString new];
+        // (as `cable_open`)
+        for (ItemCount i = 0; !(NSApp && !window_listens) && i < MIDIGetNumberOfDestinations(); i++) {
+            NSString *name = name_of(MIDIGetDestination(i));
+            if (name)
+                [all appendFormat:@"%@\n", name];
+        }
+        strlcpy(to, all.UTF8String, cap);
+    }
+}
+
+// Tells the output with that name a message. 0: there is none. 1: it went. 2: it couldn't go.
+int cable_tell(const char *name, const uint8_t *bytes, size_t n)
+{
+    @autoreleasepool {
+        MIDIEndpointRef there = 0;
+        for (ItemCount i = 0; !(NSApp && !window_listens) && !there && i < MIDIGetNumberOfDestinations(); i++)
+            there = [name_of(MIDIGetDestination(i)) isEqualToString:@(name)] ? MIDIGetDestination(i) : 0;
+        if (!there)
+            return 0;
+        MIDIClientRef its = 0;
+        MIDIPortRef say = 0;
+        Byte room[64];
+        MIDIPacketList *list = (MIDIPacketList *)room;
+        MIDIPacket *p = MIDIPacketListInit(list);
+        BOOL went = MIDIClientCreateWithBlock(CFSTR("JS UltraRig, multiefectos"), &its, NULL) == noErr
+            && MIDIOutputPortCreate(its, CFSTR("Habla"), &say) == noErr
+            && MIDIPacketListAdd(list, sizeof room, p, 0, n, bytes) && MIDISend(say, there, list) == noErr;
+        usleep(50000);      // (it goes by itself: it is waited for before the client goes)
+        if (its)
+            MIDIClientDispose(its);
+        return went ? 1 : 2;
+    }
+}

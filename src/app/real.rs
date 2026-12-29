@@ -3,7 +3,7 @@
 // same one of the pedals here. (One with its maker's program is an interface too, but its footswitches stay its own.)
 // How it has to be told to be as it was is written down (`NOTE`) before anything changes in it, so that a
 // time that is cut short leaves nothing changed for good either. Nothing is saved in the pedal.
-use super::{asio, lock, plain, App};
+use super::{asio, key, lock, plain, App};
 use crate::{
     live::LINK,
     port::{self, Port},
@@ -46,6 +46,9 @@ const NOTE: &str = "pedalera";
 /// it may be slow to wake up.
 const LOOK: Duration = Duration::from_secs(1);
 const TRIES: usize = 3;
+/// Why it isn't taken: somebody else of JS UltraRig has it, and sees to it.
+pub const ELSEWHERE: &str = "La pedalera ya hace de interfaz en otra ventana de JS UltraRig (la app, o una pista de tu \
+                             DAW), y sus botones son los de esa.";
 
 /// What the pedal is like as an interface.
 #[derive(Debug, Clone, Default)]
@@ -54,6 +57,8 @@ pub struct Is {
     pub delay: usize,
     /// How much lower the guitar comes from it, in dB.
     pub gain: i32,
+    /// It has said that only what comes from the computer is heard of it.
+    pub silent: bool,
     /// What there is to know of it.
     pub text: String,
 }
@@ -75,17 +80,20 @@ static NEWS: Condvar = Condvar::new();
 /// The cable, for as long as the pedal is an interface.
 static CABLE: Mutex<Option<Cable>> = Mutex::new(None);
 
-#[cfg(all(any(windows, target_os = "macos"), not(simulated)))]
+#[cfg(all(any(windows, target_os = "macos"), not(simulated), not(test)))]
 extern "C" {
     fn cable_open() -> i32;
     fn cable_send(bytes: *const u8, n: usize) -> i32;
     fn cable_read(to: *mut u8, cap: usize) -> i32;
     fn cable_close();
 }
-/// (No other system has one.)
-#[cfg(not(all(any(windows, target_os = "macos"), not(simulated))))]
+/// (No other system has one. In the tests it is made up, and no real one is ever touched.)
+#[cfg(not(all(any(windows, target_os = "macos"), not(simulated), not(test))))]
 mod none {
     pub unsafe fn cable_open() -> i32 {
+        #[cfg(test)]
+        return super::tests::OPENS.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(test))]
         0
     }
     pub unsafe fn cable_send(_: *const u8, _: usize) -> i32 {
@@ -96,7 +104,7 @@ mod none {
     }
     pub unsafe fn cable_close() {}
 }
-#[cfg(not(all(any(windows, target_os = "macos"), not(simulated))))]
+#[cfg(not(all(any(windows, target_os = "macos"), not(simulated), not(test))))]
 use none::*;
 
 #[no_mangle]
@@ -245,6 +253,10 @@ impl Cable {
 
     /// Its answer to a line. Nothing: it isn't there any more.
     fn ask(&self, line: &str) -> Vec<String> {
+        #[cfg(test)]
+        if let Some(pedal) = lock(&tests::PEDAL).as_mut() {
+            return pedal(line);
+        }
         lock(&HEARD).said.clear();
         let bytes = if self.serial { Some(format!("{line}\n").into_bytes()) } else { packed(line) };
         let Some(bytes) = bytes else { return vec!["ERR".into()] };
@@ -299,6 +311,11 @@ impl Cable {
         let its = |l: &String| if l.starts_with("is ") { *l == self.is } else { self.is.starts_with("PONG") };
         !back.first().is_some_and(its)
             || back.iter().all(|line| !self.ask(line).is_empty()) && self.set_back(&[]).is_ok()
+    }
+
+    /// It says that only what comes from the computer is heard of it: nothing else makes it sure.
+    fn silent(&self) -> bool {
+        self.quiet && self.ask("TUNER").iter().any(|l| l.starts_with("TUNER 1"))
     }
 
     /// It plays by itself again: one whose footswitches are its own does when it is stepped on. (A Cube with its maker's
@@ -536,26 +553,25 @@ impl App {
                     Err(_) => {}
                 }
             }
+            self.tend_units(); // (and the multi-effects that were marked in the app)
             let began = SystemTime::now();
             rest(LOOK);
             // (the computer slept, and the pedal may have been off meanwhile: then it sounds again)
             if began.elapsed().is_ok_and(|t| t > 5 * LOOK) {
                 *lock(&CABLE) = None;
                 tries = TRIES;
+                lock(&self.units).clear(); // (they are told again)
             }
         }
     }
 
     /// The pedal is for this program, and for no other of the app's.
     fn claim(&self) -> Result<File, String> {
-        let card: String = asio::pedal().iter().flat_map(|c| plain(c).chars()).filter(|c| c.is_alphanumeric()).collect();
+        let card = asio::pedal().map(|c| key(&c)).unwrap_or_default();
         let path = self.store.apps(&format!("{NOTE} {card}.txt"));
         let file = File::options().read(true).write(true).create(true).truncate(false).open(path);
         let file = file.map_err(|e| format!("No se pudo anotar cómo estaba la pedalera: {e}"))?;
-        file.try_lock().map_err(|_| {
-            "La pedalera ya hace de interfaz en otra ventana de JS UltraRig (la app, o una pista de tu DAW), y sus \
-             botones son los de esa."
-        })?;
+        file.try_lock().map_err(|_| ELSEWHERE)?;
         Ok(file)
     }
 
@@ -627,7 +643,7 @@ impl App {
             h.ports.clone_from(&self.ports);
             h.lets_go = p.lets_go;
         }
-        self.set_real(Is { delay: p.delay, gain: p.gain, text });
+        self.set_real(Is { delay: p.delay, gain: p.gain, silent: cable.silent(), text });
         *place = Some(cable);
         Ok(p.input)
     }
@@ -664,16 +680,28 @@ impl App {
     pub(super) fn hush(&self) {
         let Ok(mut place) = CABLE.try_lock() else { return };
         let Some(cable) = place.as_ref() else { return };
-        match cable.sounds() {
-            Some(true) => {
+        let silent = self.hushed(cable);
+        // (it went and came back between two looks: `follow` takes it again)
+        if silent.is_none() && self.in_daw() {
+            *place = None;
+        }
+        let mut s = self.lock();
+        if s.real.silent != (silent == Some(true)) {
+            s.real.silent = !s.real.silent;
+            self.tell(&mut s);
+        }
+    }
+
+    /// What plays by itself again is put away again. Whether it says that it is silent then; None: it says nothing.
+    fn hushed(&self, cable: &Cable) -> Option<bool> {
+        Some(match cable.sounds()? {
+            true => {
                 // (it may be another preset, with other blocks)
                 let old = cable.back().into_iter().filter(|l| !l.starts_with("FXE") && !l.starts_with("AMP"));
-                let _ = self.put_away(cable, old.collect());
+                self.put_away(cable, old.collect()).is_ok() && cable.silent()
             }
-            // (it went and came back between two looks: `follow` takes it again)
-            None if self.in_daw() => *place = None,
-            _ => {}
-        }
+            false => cable.silent(),
+        })
     }
 
     fn set_real(&self, is: Is) {
@@ -751,7 +779,16 @@ pub fn at_work() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, collections::BTreeMap};
+    use crate::sound::Now;
+    use std::{
+        cell::RefCell,
+        collections::BTreeMap,
+        sync::{atomic::AtomicI32, Arc},
+    };
+
+    /// The made-up pedal at the end of the cable: what `cable_open` says of it, and its answers.
+    pub static OPENS: AtomicI32 = AtomicI32::new(0);
+    pub static PEDAL: Mutex<Option<Box<dyn FnMut(&str) -> Vec<String> + Send>>> = Mutex::new(None);
 
     #[test]
     fn a_line_goes_in_a_long_message_and_comes_out_of_one() {
@@ -1031,8 +1068,107 @@ mod tests {
         }
     }
 
+    /// Every way in which it may be taken and not be silent is warned of.
+    #[test]
+    fn only_a_pedal_that_says_so_is_silent() {
+        let _one = lock(&crate::app::tests::ONE);
+        let folder = std::env::temp_dir().join(format!("js-ultrarig-callada-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("datos")).unwrap();
+        // (no card: nothing of this computer is opened)
+        std::fs::write(folder.join("datos/ajustes.json"), r#"{"chosen":true,"check":false}"#).unwrap();
+        let app = App::start(&folder).unwrap();
+        let plug = |opens, pedal: Box<dyn FnMut(&str) -> Vec<String> + Send>| {
+            OPENS.store(opens, Relaxed);
+            *lock(&PEDAL) = Some(pedal);
+        };
+        // (a DAW's page: it warns of whatever pedal is there)
+        let warned = || !crate::app::units::twice(&app.lock(), true).is_empty();
+        let tunes = Arc::new(AtomicBool::new(true));
+        let tank = || {
+            let (pedal, tunes) = (Pedal::new(false, false), tunes.clone());
+            move |line: &str| match line {
+                "PING" => vec!["PONG x".into()],
+                "STEP" => pedal.ask("TUNER 0 1 442"), // (a footswitch: it plays again)
+                l if l.starts_with("TUNER ") && !tunes.load(Relaxed) => pedal.ask("TUNER"),
+                l => pedal.ask(l),
+            }
+        };
+
+        // (the app's own page only while the pedal plays)
+        app.lock().real.text = "La pedalera no contesta.".into();
+        for (card, heard) in [("Pedal", true), ("Otra", false)] {
+            let mut s = app.lock();
+            (s.pedal, s.now, s.settings.sound.card) = (Some("Pedal".into()), Now::On(Default::default()), card.into());
+            assert_eq!(!crate::app::units::twice(&s, false).is_empty(), heard, "{card}");
+            (s.pedal, s.settings.sound.card) = (None, String::new());
+        }
+        app.lock().real = Is::default();
+
+        // a Tank with UltraRig that says that it tunes, which silences it
+        plug(1 | 2, Box::new(tank()));
+        assert_eq!(app.take_pedal(), Ok(1));
+        assert!(!warned());
+        // it plays again, and it is silenced again; or it can't be
+        for (takes, said) in [(true, false), (false, true)] {
+            tunes.store(takes, Relaxed);
+            lock(&PEDAL).as_mut().unwrap()("STEP");
+            for _ in 0..100 {
+                app.hush(); // (another test's app may be at the cable)
+                if warned() == said {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(warned(), said, "{takes}");
+        }
+        app.give_back();
+
+        // one that was never silenced: it won't tune, or it can't
+        plug(1 | 2, Box::new(tank()));
+        app.take_pedal().unwrap();
+        assert!(warned());
+        app.give_back();
+        for (opens, pedal) in [
+            (2 | 4, Box::new({
+                let cube = Pedal::new(true, false);
+                move |l: &str| match l {
+                    "PING" => vec!["PONG x".into()],
+                    "is" => Vec::new(),
+                    l => cube.ask(l),
+                }
+            }) as Box<dyn FnMut(&str) -> Vec<String> + Send>),
+            (2 | 4, Box::new({
+                let made = Made::new("is SINCO-CubeBaby");
+                move |l: &str| if l == "PING" { Vec::new() } else { made.ask(l) }
+            })),
+        ] {
+            plug(opens, pedal);
+            app.take_pedal().unwrap();
+            assert!(warned());
+            app.give_back();
+        }
+        // one that stops answering while it is taken, one that somebody else has, and one with no console
+        let (pedal, mut pings) = (tank(), 0);
+        plug(1 | 2, Box::new(move |l: &str| {
+            pings += u32::from(l == "PING");
+            if pings > 1 { Vec::new() } else { pedal(l) }
+        }));
+        assert!(app.take_pedal().is_err() && !app.lock().real.silent);
+        app.give_back();
+        plug(8, Box::new(|_: &str| Vec::new()));
+        assert!(app.take_pedal().is_err() && !app.lock().real.silent);
+        plug(0, Box::new(|_: &str| Vec::new()));
+        assert_eq!(app.take_pedal(), Ok(0));
+        assert!(warned());
+        app.give_back();
+        *lock(&PEDAL) = None;
+        app.end();
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn only_one_has_the_pedal_and_what_it_notes_is_for_the_next() {
+        let _one = lock(&crate::app::tests::ONE);
         let folder = std::env::temp_dir().join(format!("js-ultrarig-nota-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let app = App::start(&folder).unwrap();
