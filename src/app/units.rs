@@ -32,11 +32,26 @@ extern "C" {
     fn cable_outs(to: *mut u8, cap: usize);
     fn cable_tell(name: *const c_char, bytes: *const u8, n: usize) -> i32;
 }
-/// (No other system has them, and the tests send nothing.)
+/// (No other system has them. In the tests they are made up, and no real one is ever touched.)
 #[cfg(not(all(any(windows, target_os = "macos"), not(simulated), not(test))))]
 mod none {
-    pub unsafe fn cable_outs(_: *mut u8, _: usize) {}
-    pub unsafe fn cable_tell(_: *const std::ffi::c_char, _: *const u8, _: usize) -> i32 {
+    pub unsafe fn cable_outs(_to: *mut u8, _cap: usize) {
+        #[cfg(test)]
+        {
+            let all = super::lock(&super::tests::OUTS).join("\n");
+            std::ptr::copy_nonoverlapping(all.as_ptr(), _to, all.len().min(_cap));
+        }
+    }
+    pub unsafe fn cable_tell(_name: *const std::ffi::c_char, _bytes: *const u8, _n: usize) -> i32 {
+        #[cfg(test)]
+        {
+            let name = std::ffi::CStr::from_ptr(_name).to_string_lossy().into_owned();
+            if super::lock(&super::tests::OUTS).contains(&name) {
+                let message = std::slice::from_raw_parts(_bytes, _n).to_vec();
+                super::lock(&super::tests::SAID).push((name, message));
+                return 1;
+            }
+        }
         0
     }
 }
@@ -94,7 +109,8 @@ fn say(tell: &mut impl FnMut(&str, &[u8]) -> Option<bool>, port: &str, words: &[
 
 /// `units` becomes what is `wanted`: those that are no longer are told what to hear then, and the new ones what to
 /// hear now, again each time until they get it. True: one that was told couldn't be told to be as before.
-// shortcut: no lock between the app and its plugins: two of them may use one unit, and the last to let go wins.
+// shortcut: no lock between the app and its plugins: when one of them lets go of a unit, it is told so although
+// another still plays through it. A note file held, as the pedal's, when somebody uses two at once.
 fn keep_up(units: &mut Units, wanted: &BTreeMap<String, Unit>, mut tell: impl FnMut(&str, &[u8]) -> Option<bool>) -> bool {
     let mut stuck = false;
     units.retain(|card, (was, told)| {
@@ -227,7 +243,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::{Cell, RefCell};
+    use std::{
+        cell::{Cell, RefCell},
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
+
+    /// The made-up MIDI outputs, and what has been told to them.
+    pub static OUTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    pub static SAID: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
 
     fn unit() -> Unit {
         let (take_program, leave_program, cc) = (Some(99), Some(0), Some(80));
@@ -294,6 +318,35 @@ mod tests {
         assert_eq!(found(None, &["2- GT-1000"], &["GT MIDI"]), ["GT1000", "Other"]);
         assert!(found(Some("Tank-G"), &["Tank-G"], &[]).is_empty()); // (that one is `real.rs`'s)
         assert_eq!(found(None, &["Tank-G"], &[]), ["TankG"]);
+    }
+
+    #[test]
+    fn a_plugin_takes_the_units_of_the_app_and_lets_them_go() {
+        let _one = lock(&crate::app::tests::ONE);
+        let folder = std::env::temp_dir().join(format!("js-ultrarig-unidad-{}", std::process::id()));
+        let [app, mine] = ["app", "proyecto"].map(|f| folder.join(f).join("datos"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&mine).unwrap();
+        // the app's settings, and not the project's: one that is there by its MIDI, and one that isn't
+        let marked = |card: &str, midi: &str| (card.to_string(), Unit { midi: midi.into(), ..unit() });
+        let units = BTreeMap::from([marked("GT1000", "GT"), marked("Otro", "Nadie")]);
+        std::fs::write(app.join(SETTINGS), Settings { units, ..Default::default() }.file()).unwrap();
+        *lock(&OUTS) = vec!["2- GT".into()]; // (Windows' number, for one in another USB port)
+        let heard = || std::mem::take(&mut *lock(&SAID));
+        let gt = |m: &[u8]| ("2- GT".to_string(), m.to_vec());
+
+        let store = crate::store::Store::project(mine, app);
+        let plugin = App::begin(&folder.join("proyecto"), store, Some(Mutex::default())).unwrap();
+        let began = Instant::now();
+        while plugin.lock().told.is_empty() && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(heard(), [gt(&[0xc2, 99]), gt(&[0xb2, 80, 127])]);
+        assert!(twice(&plugin.lock(), true).contains("dos sonidos"));
+        plugin.end();
+        assert_eq!(heard(), [gt(&[0xc2, 0])]);
+        lock(&OUTS).clear();
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

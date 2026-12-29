@@ -66,10 +66,37 @@
     <label>Tarjeta de sonido<select id="card"></select></label>
     <p id="sound-error" role="alert" hidden></p>
     <p id="of-pedal" class="small" hidden></p>
+    <p id="twice" hidden></p>
     <div class="pair">
       <label>La guitarra entra por<select id="input"></select></label>
       <label>Suena por<select id="output"></select></label>
     </div>
+    <label class="check" id="multi-is"><input type="checkbox" id="multi-on">Es mi multiefectos: la guitarra va enchufada a él</label>
+    <fieldset id="multi-midi" hidden>
+      <legend>Callarlo por MIDI (opcional)</legend>
+      <div class="pair">
+        <label>Su salida MIDI<select name="midi"></select></label>
+        <label>Canal<select name="channel"></select></label>
+      </div>
+      <div class="pair">
+        <label>Número del CC<input type="number" name="cc" min="0" max="127"></label>
+      </div>
+      <fieldset>
+        <legend>Al usarlo</legend>
+        <div class="pair">
+          <label>Programa<input type="number" name="take_program" min="0" max="127"></label>
+          <label>Valor del CC<input type="number" name="take_value" min="0" max="127"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Al soltarlo</legend>
+        <div class="pair">
+          <label>Programa<input type="number" name="leave_program" min="0" max="127"></label>
+          <label>Valor del CC<input type="number" name="leave_value" min="0" max="127"></label>
+        </div>
+      </fieldset>
+      <p class="small">Los números de la tabla MIDI de su manual, de 0 a 127. En blanco no se manda. Al usarlo, un preset sin volumen o limpio; al soltarlo, el que quieras encontrarte después.</p>
+    </fieldset>
     <label>Búfer<select id="buffer"></select></label>
     <p class="small">Más pequeño, menos retardo. Si oyes chasquidos, sube un paso.</p>
     <div class="row">
@@ -79,7 +106,7 @@
     <label>Controlador MIDI<select id="midi"></select></label>
   </form>
   <dl id="figures"></dl>
-  <p id="in-daw" class="small">Los presets, las pedaleras y sus bancos se guardan con el proyecto del DAW, y lo que cambies aquí no toca los de la app. Guarda el preset en la pedalera antes de guardar el proyecto. UltraRig se instala y se actualiza en la app.</p>
+  <p id="in-daw" class="small">Los presets, las pedaleras y sus bancos se guardan con el proyecto del DAW, y lo que cambies aquí no toca los de la app. Guarda el preset en la pedalera antes de guardar el proyecto. UltraRig se instala y se actualiza en la app. Si usas tu multiefectos de interfaz, márcalo en los Ajustes de la app: así se intenta callarlo y se te avisa.</p>
   <h3 class="of-plugin">Plugin para tu DAW</h3>
   <p id="plugin-text" class="small of-plugin"></p>
   <button id="plugin" class="of-plugin"></button>

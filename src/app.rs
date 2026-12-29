@@ -643,8 +643,9 @@ impl App {
             &s.real.text
         };
         let midis = s.midis.iter().filter(|m| !(s.through_pedal() && real::is_its(m, &s.pedal)));
-        // (a pedal isn't marked: the app knows what to do with it; and a DAW's cards are its own)
-        let unit = (self.line.is_none() && !choice.card.is_empty() && s.pedal.as_ref() != Some(&choice.card))
+        // (a pedal isn't marked: the app knows what to do with it; nor are the Mac's own; and a DAW's cards are its own)
+        let may = !choice.card.is_empty() && choice.card != sound::OWN && s.pedal.as_ref() != Some(&choice.card);
+        let unit = (self.line.is_none() && may)
             .then(|| set.units.get(&key(&choice.card)).cloned().unwrap_or_default().json());
         let (state, text) = match &s.now {
             Now::Off if self.line.is_some() => (

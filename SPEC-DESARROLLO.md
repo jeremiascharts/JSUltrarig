@@ -14,6 +14,7 @@ Actualización del 28 de diciembre de 2026, con la 1.4.0 como referencia. El est
 | App para Mac, también para los antiguos | Hecho en la 1.2.0, para macOS 10.13 y posteriores. Probada en el 15 y en el 26; falta oírla con una tarjeta de verdad |
 | Plugin para cualquier DAW | Hecho en la 1.3.0: VST3 en Windows y Mac, Audio Unit en Mac. AAX (Pro Tools) no: Avid exige su firma |
 | Una pedalera de verdad como tarjeta de sonido y botonera | Hecho en la 1.4.0 y probado con pedaleras simuladas. Falta una de verdad |
+| Cualquier otro multiefectos como interfaz, sin oírlo dos veces | Hecho hasta donde deja cada uno: MIDI escrito por quien lo usa, y un aviso. Falta uno de verdad |
 | Compararlo con una pedalera real | Sin hacer. Haría falta grabar la misma señal por las dos |
 
 ## Evidencia que no debe perderse
@@ -99,6 +100,14 @@ Actualización del 28 de diciembre de 2026, con la 1.4.0 como referencia. El est
 - **Los botones** envían un control cada uno (102 a 105), y bajan la patilla de ese botón en el chip emulado. Así, el firmware distingue por sí mismo un toque de una pulsación larga. Entre dos cambios pasan al menos 20 ms, o no los vería.
 - **En el Mac, Core MIDI le cuenta los aparatos nuevos al hilo que lo usó primero, y sólo si escucha.** En la app es el de la ventana, y por eso el cable espera a `window_listens`. En el plugin es el de `follow`, que descansa escuchando (`rest`).
 
+### Otro multiefectos como interfaz
+
+- **Sólo se da por callada una pedalera que lo dice:** la Tank-G con UltraRig, cuando contesta que está en el afinador (`Is.silent`). Con todo lo demás, y con un multiefectos ajeno siempre, se avisa de que se oyen los dos sonidos (`units::twice`). Lo que no se sabe cuenta como que suena.
+- **Lo que se le dice lo escribe quien lo usa** (`src/app/units.rs`, `settings::Unit`, por el nombre de su tarjeta): un programa y un CC al usarlo y al soltarlo. No hay archivo de notas ni se recupera tras un corte, como sí con una pedalera: un cambio de programa no guarda nada en él.
+- **Atajos a sabiendas:** sin selección de banco; en Windows con ASIO no se comprueba el eco; la app y los plugins no se reparten un multiefectos, y el primero que lo suelta lo deja para todos.
+- **En el Mac**, un aparato MIDI conectado después lo ven el hilo de `follow` y, al cerrar, el principal del plugin, porque `follow` es el primero que usa Core MIDI y escucha. Comprobado con un destino virtual y `src/cable.m`.
+- **No se ha probado ningún multiefectos de verdad.**
+
 ## Estructura
 
 ```mermaid
@@ -130,6 +139,7 @@ flowchart TD
 | `src/rack.rs`, `src/live.rs`, `src/sound.rs`, `src/meter.rs` | Las pedaleras juntas, las colas y el retardo, el hilo del sonido, los formatos |
 | `src/asio.rs`; `src/card.rs`, con `src/coreaudio.m` y `src/wasapi.c` | La tarjeta: por su controlador ASIO, o por el sistema (el Mac, y una pedalera en Windows) |
 | `src/app/real.rs`, `src/cable.c`, `src/cable.m` | Una pedalera de verdad: qué se le dice, y el cable en cada sistema |
+| `src/app/units.rs` | Un multiefectos de otra marca: qué se le dice por MIDI, y el aviso de los dos sonidos |
 | `src/store.rs`, `src/keep.rs`, `src/migrate.rs`, `src/settings.rs` | La carpeta `datos`: versiones, bancos, pasarlos de una versión a otra, ajustes |
 | `src/guard.rs`, `src/system.rs` | Lo que podría cerrar el programa, y lo que se le pide al sistema |
 | `vendor/tank.patch` | Los cambios en fm1-emu, incluido el compilador para x86-64 |
