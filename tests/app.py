@@ -173,7 +173,8 @@ class App:
 
         listener = threading.Thread(target=listen, daemon=True)
         listener.start()
-        answer = lambda: b"".join(said).decode(errors="replace")
+        # (zeros say nothing: its page leaves them out too)
+        answer = lambda: b"".join(said).replace(b"\0", b"").decode(errors="replace")
         for o in orders:
             word = o.split()[0]
             last = word + " end" if word.endswith("LIST") else word
