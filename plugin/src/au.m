@@ -57,6 +57,12 @@ static void tick(void *with)
         tell(u, kAudioUnitProperty_Latency, kAudioUnitScope_Global);
     if (news & STATE)
         tell(u, kAudioUnitProperty_ClassInfo, kAudioUnitScope_Global);
+    // (without gestures: what is moved in the window isn't recorded)
+    for (UInt32 id = 0; news & PARAMS && id < PARAMETERS; id++) {
+        AudioUnitEvent moved = {kAudioUnitEvent_ParameterValueChange,
+                                {.mParameter = {u->it, id, kAudioUnitScope_Global, 0}}};
+        AUEventListenerNotify(NULL, NULL, &moved);
+    }
 }
 
 static OSStatus uninitialize(struct unit *u)
@@ -135,7 +141,9 @@ static const struct property {
     {kAudioUnitProperty_ClassInfo, sizeof(CFPropertyListRef), GLOBAL, true},
     {kAudioUnitProperty_MakeConnection, sizeof(AudioUnitConnection), GLOBAL | INPUT, true},
     {kAudioUnitProperty_SampleRate, sizeof(Float64), GLOBAL | INPUT | OUTPUT, true},
-    {kAudioUnitProperty_ParameterList, 0, ANY, false},
+    {kAudioUnitProperty_ParameterList, 0, ANY, false},     // (its size: that of the scope)
+    {kAudioUnitProperty_ParameterInfo, sizeof(AudioUnitParameterInfo), GLOBAL, false},
+    {kAudioUnitProperty_ParameterValueStrings, sizeof(CFArrayRef), GLOBAL, false},
     {kAudioUnitProperty_StreamFormat, sizeof(AudioStreamBasicDescription), GLOBAL | INPUT | OUTPUT, true},
     {kAudioUnitProperty_ElementCount, sizeof(UInt32), GLOBAL | INPUT | OUTPUT, false},
     {kAudioUnitProperty_Latency, sizeof(Float64), GLOBAL, false},
@@ -162,10 +170,16 @@ static OSStatus info(struct unit *u, AudioUnitPropertyID what, AudioUnitScope sc
         return kAudioUnitErr_InvalidProperty;
     if (scope > 7 || !(p->scopes >> scope & 1))
         return kAudioUnitErr_InvalidScope;
-    if (element)
+    // (of a parameter, the element is which one)
+    if (what == kAudioUnitProperty_ParameterInfo || what == kAudioUnitProperty_ParameterValueStrings) {
+        if (element >= PARAMETERS)
+            return kAudioUnitErr_InvalidParameter;
+    } else if (element)
         return kAudioUnitErr_InvalidElement;
     if (size)
-        *size = p->size;
+        *size = what == kAudioUnitProperty_ParameterList && scope == kAudioUnitScope_Global
+                    ? PARAMETERS * sizeof(AudioUnitParameterID)
+                    : p->size;
     if (writable)
         *writable = p->writable;
     return noErr;
@@ -299,7 +313,31 @@ static OSStatus get(struct unit *u, AudioUnitPropertyID what, AudioUnitScope sco
     switch (what) {
     case kAudioUnitProperty_ClassInfo: *(CFTypeRef *)out = CFBridgingRetain(state(u)); break;
     case kAudioUnitProperty_SampleRate: *(Float64 *)out = format(u, scope)->mSampleRate; break;
-    case kAudioUnitProperty_ParameterList: break;
+    case kAudioUnitProperty_ParameterList:
+        for (UInt32 id = 0; scope == kAudioUnitScope_Global && id < PARAMETERS; id++)
+            ((AudioUnitParameterID *)out)[id] = id;
+        break;
+    case kAudioUnitProperty_ParameterInfo: {
+        AudioUnitParameterInfo *its = out;
+        memset(its, 0, sizeof *its);
+        param_name(element, its->name);
+        its->cfNameString = CFStringCreateWithCString(NULL, its->name, kCFStringEncodingUTF8);
+        its->unit = kAudioUnitParameterUnit_Indexed;
+        its->maxValue = param_most(element);
+        its->flags = kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable |
+                     kAudioUnitParameterFlag_HasCFNameString | kAudioUnitParameterFlag_CFNameRelease;
+        break;
+    }
+    case kAudioUnitProperty_ParameterValueStrings: {
+        NSMutableArray *all = [NSMutableArray new];
+        for (int value = 0; value <= param_most(element); value++) {
+            char text[16];
+            param_text(element, value, text);
+            [all addObject:@(text)];
+        }
+        *(CFTypeRef *)out = CFBridgingRetain(all);
+        break;
+    }
     case kAudioUnitProperty_StreamFormat: *(AudioStreamBasicDescription *)out = *format(u, scope); break;
     case kAudioUnitProperty_ElementCount: *(UInt32 *)out = 1; break;
     case kAudioUnitProperty_Latency: *(Float64 *)out = latency(u); break;
@@ -401,9 +439,50 @@ static OSStatus unlisten(struct unit *u, AudioUnitPropertyID what, AudioUnitProp
     return noErr;
 }
 
-static OSStatus no_parameter(void *self, ...)
+/// Whether there is such a one.
+static OSStatus one_parameter(AudioUnitParameterID id, AudioUnitScope scope, AudioUnitElement element)
 {
-    return kAudioUnitErr_InvalidParameter;
+    if (scope != kAudioUnitScope_Global)
+        return kAudioUnitErr_InvalidScope;
+    if (element)
+        return kAudioUnitErr_InvalidElement;
+    return id < PARAMETERS ? noErr : kAudioUnitErr_InvalidParameter;
+}
+
+static OSStatus get_parameter(struct unit *u, AudioUnitParameterID id, AudioUnitScope scope,
+                              AudioUnitElement element, AudioUnitParameterValue *out)
+{
+    OSStatus wrong = one_parameter(id, scope, element);
+    if (wrong)
+        return wrong;
+    if (!out)
+        return kAudio_ParamError;
+    *out = engine_param(u->engine, id);
+    return noErr;
+}
+
+/// (from any thread, the audio's too)
+static OSStatus set_parameter(struct unit *u, AudioUnitParameterID id, AudioUnitScope scope,
+                              AudioUnitElement element, AudioUnitParameterValue value, UInt32 offset)
+{
+    OSStatus wrong = one_parameter(id, scope, element);
+    if (!wrong)     // (the nearest one that it has; what isn't a number, the first)
+        engine_ask(u->engine, id, value > 0 ? (int)(MIN(value, param_most(id)) + 0.5f) : 0);
+    return wrong;
+}
+
+static OSStatus schedule_parameters(struct unit *u, const AudioUnitParameterEvent *events, UInt32 n)
+{
+    OSStatus wrong = noErr;
+    for (UInt32 i = 0; events && i < n; i++) {
+        const AudioUnitParameterEvent *e = &events[i];
+        // (they have no values in between: a ramp is where it ends)
+        float value = e->eventType == kParameterEvent_Immediate ? e->eventValues.immediate.value
+                                                                : e->eventValues.ramp.endValue;
+        OSStatus its = set_parameter(u, e->parameter, e->scope, e->element, value, 0);
+        wrong = wrong ? wrong : its;
+    }
+    return wrong;
 }
 
 // ---- The sound. From `refused` to `render` it is the audio's thread: nothing that waits or allocates.
@@ -533,9 +612,9 @@ static AudioComponentMethod lookup(SInt16 which)
     case kAudioUnitRemovePropertyListenerWithUserDataSelect: return (AudioComponentMethod)unlisten_with;
     case kAudioUnitAddRenderNotifySelect: return (AudioComponentMethod)notify;
     case kAudioUnitRemoveRenderNotifySelect: return (AudioComponentMethod)unnotify;
-    case kAudioUnitGetParameterSelect:
-    case kAudioUnitSetParameterSelect:
-    case kAudioUnitScheduleParametersSelect: return no_parameter;
+    case kAudioUnitGetParameterSelect: return (AudioComponentMethod)get_parameter;
+    case kAudioUnitSetParameterSelect: return (AudioComponentMethod)set_parameter;
+    case kAudioUnitScheduleParametersSelect: return (AudioComponentMethod)schedule_parameters;
     case kAudioUnitRenderSelect: return (AudioComponentMethod)render;
     case kAudioUnitResetSelect: return reset;
     }

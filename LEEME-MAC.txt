@@ -136,7 +136,15 @@ VST3 (Cubase, Reaper, Live y los demás). Es el mismo UltraRig, como un efecto m
   congela las que no estés tocando.
 - El proyecto se abre en otro ordenador si allí están la app, con UltraRig, y el plugin. También de un
   Mac a un PC, si el DAW lo permite.
-- No se automatiza ni recibe MIDI del DAW.
+- Desde tu DAW puedes automatizar el preset, la escena y las ocho primeras capturas NAM, o asignarlos a
+  tu controlador con el mapeo MIDI del DAW. «Sin cambio» deja la pedalera como está; con varias, el
+  preset y la escena van a todas. «NAM 1» a «NAM 8» son las capturas en el orden en que se ven, de la
+  primera pedalera a la última.
+- Lo que el DAW active o apague de una captura no se guarda: si tocas su interruptor, mandas tú. Al
+  cambiar de preset hay un silencio muy corto, y lo que no hayas guardado del anterior se pierde: pon el
+  cambio un poco antes.
+- Lo que cambies en la ventana del plugin se ve en esos parámetros, pero no se graba como
+  automatización. El MIDI de la pista no llega al plugin.
 
 Cuando actualices la app, vuelve a Ajustes y pulsa «Actualizar el plugin». Para quitarlo, borra
 «JS UltraRig» de las carpetas «VST3» y «Components» de tu «Biblioteca/Audio/Plug-Ins».

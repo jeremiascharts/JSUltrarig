@@ -329,7 +329,7 @@ impl App {
         Ok(app)
     }
 
-    fn play(&self) {
+    fn play(&'static self) {
         match &self.line {
             None => sound::run(self),
             Some(line) => self.play_in(line),

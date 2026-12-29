@@ -37,6 +37,14 @@ const LASTED: Duration = Duration::from_secs(10);
 
 const LATENCY: i32 = 1;
 const STATE: i32 = 2;
+const PARAMS: i32 = 4;
+/// What a project automates, as `engine.h`: the most that each parameter takes.
+const MOST_OF: [u32; 10] = [32, 4, 1, 1, 1, 1, 1, 1, 1, 1];
+/// The project has set a parameter, and the program hasn't been told.
+const NEW: u32 = 1 << 31;
+/// What the state ends with when it has parameters, after their values, for them not to be taken for what the
+/// program keeps. (1.6 gives the program all of it, which reads no further than it needs.)
+const MARK: &[u8; 8] = b"JSURPAR\x01";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -62,6 +70,10 @@ struct Shared {
     same: AtomicBool,
     delay: AtomicU32,
     news: AtomicI32,
+    /// What the project set last, or what the program said since; with `NEW`, what it has still to be told.
+    params: [AtomicU32; 10],
+    /// What the project shows of each one.
+    shown: [AtomicU32; 10],
     page: Mutex<Page>,
     /// It leaves when this is closed.
     pipe: Mutex<Option<ChildStdin>>,
@@ -181,10 +193,12 @@ impl Shared {
             *lock(&self.pipe) = None;
         }
 
-        let (mut why, mut changes) = (None, 0);
+        let (mut why, mut changes, mut said) = (None, 0, [None; 10]);
         for line in BufReader::new(lines).lines() {
             let line = line?;
-            if line.starts_with("http://") {
+            if let Some(report) = line.strip_prefix("p ") {
+                self.report(report, &mut said);
+            } else if line.starts_with("http://") {
                 *lock(&self.line) = ask(&line, "sound").ok();
                 *lock(&self.page) = Page::Is(line);
             } else if let Some((delay, n)) = line.split_once(' ').and_then(|(d, n)| Some((d.parse().ok()?, n.parse().ok()?))) {
@@ -209,6 +223,42 @@ impl Shared {
 }
 
 impl Shared {
+    /// The project sets a parameter: the program is told with the next block, if it isn't what it knows.
+    fn ask(&self, id: usize, value: u32) {
+        let (Some(it), Some(most)) = (self.params.get(id), MOST_OF.get(id)) else { return };
+        let value = value.min(*most);
+        self.shown[id].store(value, Relaxed);
+        let set = it.fetch_update(Relaxed, Relaxed, |was| (was & !NEW != value).then_some(value | NEW));
+        // (another preset has other scenes: the one the project has is asked for again)
+        if id == 0 && value > 0 && set.is_ok() && self.params[1].load(Relaxed) & !NEW > 0 {
+            self.params[1].fetch_or(NEW, Relaxed);
+        }
+    }
+
+    /// Where the program says they are (`p preset scene captures bits`): each parameter follows where that is
+    /// news, and the project hasn't asked for something else meanwhile. A preset or a scene that is left as it
+    /// is stays so.
+    fn report(&self, report: &str, said: &mut [Option<u32>; 10]) {
+        let mut words = report.split(' ').filter_map(|w| w.parse::<u32>().ok());
+        let [Some(preset), Some(scene), Some(captures), Some(bits)] = [(); 4].map(|()| words.next()) else { return };
+        for (id, was) in said.iter_mut().enumerate() {
+            let is = match id {
+                0 => preset,
+                1 => scene,
+                _ if id - 2 < captures as usize => bits >> (id - 2) & 1,
+                _ => continue,
+            };
+            if was.replace(is) == Some(is) || is > MOST_OF[id] || id < 2 && is == 0 {
+                continue;
+            }
+            let follows = |now: u32| (now & NEW == 0 && now != is && (id > 1 || now > 0)).then_some(is);
+            if self.params[id].fetch_update(Relaxed, Relaxed, follows).is_ok() {
+                self.shown[id].store(is, Relaxed);
+                self.news.fetch_or(PARAMS, Relaxed);
+            }
+        }
+    }
+
     /// What the project has to keep, as it is now, if there is somebody to ask.
     fn fetch(&self) {
         let page = lock(&self.page).clone();
@@ -266,19 +316,41 @@ impl Engine {
         true
     }
 
-    /// The pedals' delay, for it to be known before the program begins, and what the program keeps.
+    /// The pedals' delay, for it to be known before the program begins, what the program keeps, and the
+    /// parameters that aren't as they begin.
     fn state(&self) -> Vec<u8> {
         self.shared.fetch();
-        [&self.shared.delay.load(Relaxed).to_le_bytes()[..], &lock(&self.shared.kept)].concat()
+        let kept = lock(&self.shared.kept);
+        let mut state = [&self.shared.delay.load(Relaxed).to_le_bytes()[..], &kept].concat();
+        let values: [u8; 10] = std::array::from_fn(|id| self.shared.shown[id].load(Relaxed) as u8);
+        // (with nothing kept, 1.6 would take them for that)
+        if !kept.is_empty() && values != [0; 10] {
+            state.extend(values.iter().chain(MARK));
+        }
+        state
     }
 
     fn set_state(&self, state: &[u8]) -> bool {
         let Some((delay, kept)) = state.split_first_chunk() else { return false };
+        let (kept, values) = match kept.strip_suffix(MARK).and_then(|k| k.split_last_chunk::<10>()) {
+            Some((kept, values)) => (kept, *values),
+            None => (kept, [0; 10]),
+        };
         // (hosts give back what they have just been given)
-        if self.shared.same.load(Relaxed) && *lock(&self.shared.kept) == kept {
+        let back = self.shared.same.load(Relaxed) && *lock(&self.shared.kept) == kept;
+        // (one that isn't the same goes first: what it says as it goes would move them)
+        let worked = !back && self.stop();
+        // (nothing of this is for the program: what it keeps says where it is)
+        for (id, value) in values.into_iter().enumerate() {
+            let value = u32::from(value).min(MOST_OF[id]);
+            self.shared.shown[id].store(value, Relaxed);
+            // (given back, what is still to be told stays so)
+            let _ = self.shared.params[id]
+                .fetch_update(Relaxed, Relaxed, |was| (!back || was & !NEW != value).then_some(value));
+        }
+        if back {
             return true;
         }
-        let worked = self.stop();
         *lock(&self.shared.kept) = kept.into();
         self.shared.same.store(true, Relaxed);
         if self.shared.delay.swap(u32::from_le_bytes(*delay), Relaxed) != u32::from_le_bytes(*delay) {
@@ -342,7 +414,7 @@ impl Sound {
     }
 
     /// A block more in `made`, of as many frames as `input` at least.
-    fn turn(&mut self, input: impl Iterator<Item = f32>, most: usize, offline: bool) {
+    fn turn(&mut self, input: impl Iterator<Item = f32>, most: usize, offline: bool, params: &[AtomicU32; 10]) {
         self.asked.clear();
         let most = match &mut self.rates {
             None => {
@@ -358,7 +430,7 @@ impl Sound {
         if n == 0 {
             return;
         }
-        let came = self.exchange(most, offline);
+        let came = self.exchange(most, offline, params);
         if came.is_err() {
             self.line = None;
         }
@@ -375,8 +447,9 @@ impl Sound {
         }
     }
 
-    /// What is `asked` for goes, and its sound comes in `bytes`. False: not in time.
-    fn exchange(&mut self, most: usize, offline: bool) -> Result<bool> {
+    /// What is `asked` for goes, after the parameters that are new, and its sound comes in `bytes`. False: not
+    /// in time.
+    fn exchange(&mut self, most: usize, offline: bool, params: &[AtomicU32; 10]) -> Result<bool> {
         let Some(line) = &mut self.line else { return Ok(false) };
         let end = Instant::now() + if offline { BEGINS } else { LATE };
         let left = || end.saturating_duration_since(Instant::now()).as_millis() as i32;
@@ -389,10 +462,26 @@ impl Sound {
             self.owed -= read(line, &mut waste[..n])?;
         }
         let n = self.asked.len();
+        // (which parameter and its value, a word each)
+        let (mut words, mut count) = ([0; 10], 0);
+        for (id, it) in params.iter().enumerate() {
+            let was = it.fetch_and(!NEW, Relaxed);
+            if was & NEW != 0 {
+                words[count] = (id as u32) << 8 | (was & !NEW);
+                count += 1;
+            }
+        }
+        // (the third word: whether it is for a file, that the program may say where the parameters are, and how
+        // many words come)
+        let flags = u32::from(offline) | 2 | (count as u32) << 8;
         self.bytes.clear();
-        self.bytes.extend([n, most, offline.into()].iter().flat_map(|v| (*v as u32).to_le_bytes()));
+        self.bytes.extend([n as u32, most as u32, flags].iter().flat_map(|v| v.to_le_bytes()));
+        self.bytes.extend(words[..count].iter().flat_map(|v| v.to_le_bytes()));
         self.bytes.extend(self.asked.iter().flat_map(|v| v.to_le_bytes()));
-        line.write_all(&self.bytes)?;
+        line.write_all(&self.bytes).inspect_err(|_| {
+            // (they didn't go: for the next one that comes)
+            words[..count].iter().for_each(|w| _ = params[(w >> 8) as usize].fetch_or(NEW, Relaxed));
+        })?;
         self.owed = 8 * n;
         self.bytes.resize(8 * n, 0);
         while self.owed > 0 {
@@ -468,7 +557,7 @@ pub unsafe extern "C" fn engine_process(
             1 => of(0, i),
             _ => (of(0, i) + of(1, i)) / 2.,
         });
-        sound.turn(guitar, most, offline);
+        sound.turn(guitar, most, offline, &e.shared.params);
         for i in 0..m {
             let [l, r] = [0, 1].map(|side| sound.made[side][i]);
             match outs {
@@ -499,6 +588,22 @@ pub unsafe extern "C" fn engine_set_state(e: *const Engine, bytes: *const u8, n:
     (n > 0 && (*e).set_state(std::slice::from_raw_parts(bytes, n))).into()
 }
 #[no_mangle]
+pub unsafe extern "C" fn engine_ask(e: *const Engine, id: u32, value: i32) {
+    (*e).shared.ask(id as usize, value.max(0) as u32);
+}
+#[no_mangle]
+pub unsafe extern "C" fn engine_show(e: *const Engine, id: u32, value: i32) {
+    let e = &*e;
+    if let Some((it, most)) = e.shared.shown.get(id as usize).zip(MOST_OF.get(id as usize)) {
+        it.store((value.max(0) as u32).min(*most), Relaxed);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn engine_param(e: *const Engine, id: u32) -> i32 {
+    let e = &*e;
+    e.shared.shown.get(id as usize).map_or(0, |it| it.load(Relaxed) as i32)
+}
+#[no_mangle]
 pub unsafe extern "C" fn engine_news(e: *const Engine) -> i32 {
     let e = &*e;
     e.shared.news.swap(0, Relaxed)
@@ -520,12 +625,18 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
-    /// Says each block again, 0.5 louder on the right: `late`, after a while.
-    fn echo(line: &mut TcpStream, late: impl Fn(usize) -> Duration) -> Result<()> {
+    /// Says each block again, 0.5 louder on the right: `late`, after a while. `heard`: the words that came with
+    /// one.
+    fn echo(line: &mut TcpStream, late: impl Fn(usize) -> Duration, heard: &mut Vec<u32>) -> Result<()> {
         for k in 0.. {
             let mut head = [0; 12];
             line.read_exact(&mut head)?;
             let n = u32::from_le_bytes(*head.first_chunk().unwrap()) as usize;
+            for _ in 0..u32::from_le_bytes(head[8..].try_into().unwrap()) >> 8 {
+                let mut word = [0; 4];
+                line.read_exact(&mut word)?;
+                heard.push(u32::from_le_bytes(word));
+            }
             let mut block = vec![0; 4 * n];
             line.read_exact(&mut block)?;
             let right = block.chunks_exact(4).flat_map(|b| (f32::from_le_bytes(b.try_into().unwrap()) + 0.5).to_le_bytes());
@@ -550,7 +661,7 @@ mod tests {
         let line = TcpStream::connect(there.local_addr().unwrap()).unwrap();
         let program = std::thread::spawn(move || {
             let slow = |k| if k == 5 { LATE + LATE / 4 } else { Duration::ZERO };
-            echo(&mut there.accept().unwrap().0, slow)
+            echo(&mut there.accept().unwrap().0, slow, &mut Vec::new())
         });
         let e = Engine::new();
         *lock(&e.shared.line) = Some(line);
@@ -578,5 +689,77 @@ mod tests {
         // and one that goes is silence, and not the end of the project
         drop(e);
         assert!(program.join().unwrap().is_err());
+    }
+
+    #[test]
+    fn only_what_the_project_changes_goes_to_the_program_and_the_rest_follows_it() {
+        let there = TcpListener::bind("127.0.0.1:0").unwrap();
+        let line = TcpStream::connect(there.local_addr().unwrap()).unwrap();
+        let program = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            let _ = echo(&mut there.accept().unwrap().0, |_| Duration::ZERO, &mut heard);
+            heard
+        });
+        let e = Engine::new();
+        *lock(&e.shared.line) = Some(line);
+        let play = || {
+            let mut block = [0f32; 64];
+            let to = [block.as_mut_ptr()];
+            // SAFETY: as many as it says, in the same place as what comes.
+            unsafe { engine_process(&e, 48_000., 64, 0, to.as_ptr().cast(), 1, to.as_ptr(), 1, 64) };
+        };
+        let shown = || -> Vec<u32> { e.shared.shown[..4].iter().map(|v| v.load(Relaxed)).collect() };
+        let mut said = [None; 10];
+        let mut report = |is: &str| {
+            e.shared.report(is, &mut said);
+            (shown(), e.shared.news.swap(0, Relaxed))
+        };
+        // where the program is at first: a preset that is left as it is stays so, and nothing is sent
+        assert_eq!(report("3 1 1 1"), (vec![0, 0, 1, 0], PARAMS));
+        play();
+        // what the project sets goes once, and a value that it had is nothing new
+        e.shared.ask(0, 5);
+        e.shared.ask(0, 5);
+        e.shared.ask(1, 2);
+        e.shared.ask(2, 0);
+        e.shared.ask(3, 1);
+        // (not heard by what the program said before; and the same again says nothing)
+        assert_eq!(report("3 1 1 1"), (vec![5, 2, 0, 1], 0));
+        play();
+        play();
+        // another preset asks for its scene again
+        e.shared.ask(0, 6);
+        play();
+        // and what moves in the program is followed: nothing of it goes back
+        assert_eq!(report("7 4 2 2"), (vec![7, 4, 0, 1], PARAMS));
+        play();
+        e.shared.ask(1, 4); // (a value that it has from the program is nothing new either)
+        play();
+        // the state has them after what the program keeps; given back, it changes nothing, and what was set and
+        // not yet told still goes
+        *lock(&e.shared.kept) = b"kept".to_vec();
+        e.shared.ask(1, 3);
+        let state = e.state();
+        assert!(state.starts_with(&[&PEDAL.to_le_bytes()[..], b"kept"].concat()) && state.ends_with(MARK));
+        assert!(e.set_state(&state));
+        assert_eq!(shown(), [7, 3, 0, 1]);
+        play();
+        // that of another project, without them, begins with them all, and what was to be told goes to waste
+        e.shared.ask(0, 1);
+        assert!(e.set_state(&[&PEDAL.to_le_bytes()[..], b"other"].concat()));
+        assert_eq!((shown(), e.state().len()), (vec![0; 4], 4 + 5));
+        play();
+        // restoring one with them tells nothing, and they are shown
+        assert!(e.set_state(&state));
+        play();
+        assert_eq!(shown(), [7, 3, 0, 1]);
+        // and with nothing kept there are none: 1.6 would take them for what the program keeps
+        lock(&e.shared.kept).clear();
+        assert_eq!(e.state(), PEDAL.to_le_bytes());
+        drop(e);
+        // (which, and its value)
+        let word = |id: u32, value: u32| id << 8 | value;
+        let all = [word(0, 5), word(1, 2), word(2, 0), word(3, 1), word(0, 6), word(1, 2), word(1, 3)];
+        assert_eq!(program.join().unwrap(), all);
     }
 }

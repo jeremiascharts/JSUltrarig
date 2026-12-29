@@ -108,10 +108,22 @@ struct Bus { // AudioBusBuffers
     uint64_t silent;
     float **pages;
 };
+struct ValueQueue : Unknown { // IParamValueQueue: one parameter's changes in a block
+    virtual uint32_t parameter() = 0;
+    virtual int32_t count() = 0;
+    virtual Result point(int32_t which, int32_t &offset, double &value) = 0;
+    virtual Result add(int32_t offset, double value, int32_t &which) = 0;
+};
+struct Changes : Unknown { // IParameterChanges
+    virtual int32_t count() = 0;
+    virtual ValueQueue *queue(int32_t which) = 0;
+    virtual ValueQueue *add(const uint32_t &parameter, int32_t &which) = 0;
+};
 struct Data { // ProcessData
     int32_t mode, sample, frames, inputCount, outputCount;
     Bus *inputs, *outputs;
-    void *parametersIn, *parametersOut, *eventsIn, *eventsOut, *context;
+    Changes *parametersIn, *parametersOut;
+    void *eventsIn, *eventsOut, *context;
 };
 struct Processor : Unknown { // IAudioProcessor
     INTERFACE(0x42043F99u, 0xB7DA453Cu, 0xA569E79Du, 0x9AAEC33Du);
@@ -125,7 +137,7 @@ struct Processor : Unknown { // IAudioProcessor
     virtual uint32_t tail() = 0;
 };
 
-enum { LATENCY_CHANGED = 1 << 3 }; // RestartFlags: kLatencyChanged
+enum { VALUES_CHANGED = 1 << 2, LATENCY_CHANGED = 1 << 3 }; // RestartFlags: kParamValuesChanged, kLatencyChanged
 struct Handler : Unknown { // IComponentHandler
     INTERFACE(0x93A0BEA3u, 0x0BD045DBu, 0x8E890B0Cu, 0xC1E46AC6u);
     virtual Result beginEdit(uint32_t) = 0;
@@ -140,6 +152,14 @@ struct Handler2 : Unknown { // IComponentHandler2
     virtual Result startGroupEdit() = 0;
     virtual Result finishGroupEdit() = 0;
 };
+enum { CAN_AUTOMATE = 1, IS_LIST = 8 }; // ParameterFlags: kCanAutomate, kIsList
+struct Parameter {                     // ParameterInfo
+    uint32_t id;
+    Name title, shortTitle, units;
+    int32_t steps; // 0: continuous
+    double usual;
+    int32_t unit, flags;
+};
 struct View;
 struct Controller : Base { // IEditController
     INTERFACE(0xDCD7BBE3u, 0x7742448Du, 0xA874AACCu, 0x979C759Eu);
@@ -147,7 +167,7 @@ struct Controller : Base { // IEditController
     virtual Result setSeen(Stream *) = 0; // setState, getState: of what is seen, and not of the sound
     virtual Result getSeen(Stream *) = 0;
     virtual int32_t parameterCount() = 0;
-    virtual Result parameterInfo(int32_t which, void *) = 0;
+    virtual Result parameterInfo(int32_t which, Parameter &) = 0;
     virtual Result parameterText(uint32_t id, double, char16_t *) = 0;
     virtual Result parameterValue(uint32_t id, char16_t *, double &) = 0;
     virtual double toPlain(uint32_t id, double) = 0;

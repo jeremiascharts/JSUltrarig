@@ -8,6 +8,22 @@
 
 static bool is(const char *id, const char *other) { return !memcmp(id, other, 16); }
 
+/// A parameter's value of the `param_most` that it takes, from 0 to 1 as VST 3 has it, and back.
+static int value_of(uint32_t id, double v)
+{
+    int most = param_most(id), value = v > 0 ? (int)(v * (most + 1)) : 0;
+    return v >= 1 || value > most ? most : value;
+}
+static double part_of(uint32_t id, int value) { return (double)value / param_most(id); }
+/// What is ASCII, in VST 3's letters.
+static void wide(const char *text, Name to)
+{
+    int i = 0;
+    for (; i < 127 && text[i]; i++)
+        to[i] = (unsigned char)text[i];
+    to[i] = 0;
+}
+
 /// In what they are made (by `calloc`: the project's memory, and all zero).
 struct Made {
     void *operator new(size_t n) noexcept { return calloc(1, n); }
@@ -90,6 +106,9 @@ struct Effect final : Made, Component, Processor, Controller {
             return;
         if (news & LATENCY)
             e->handler->restart(LATENCY_CHANGED);
+        // (without `performEdit`: what is moved in the window isn't recorded)
+        if (news & PARAMS)
+            e->handler->restart(VALUES_CHANGED);
         Handler2 *more;
         if (news & STATE && e->handler->query(Handler2::id, (void **)&more) == OK) {
             more->setDirty(1);
@@ -194,6 +213,14 @@ struct Effect final : Made, Component, Processor, Controller {
     {
         if (d.sample != FLOATS)
             return NO;
+        // (of a block's changes, the last one; also with no frames, as they are flushed)
+        for (int32_t i = 0, n = d.parametersIn ? d.parametersIn->count() : 0; i < n; i++) {
+            ValueQueue *q = d.parametersIn->queue(i);
+            int32_t points = q ? q->count() : 0, offset;
+            double v;
+            if (points > 0 && q->point(points - 1, offset, v) == OK && q->parameter() < PARAMETERS)
+                engine_ask(engine, q->parameter(), value_of(q->parameter(), v));
+        }
         // (one that is switched off is there, with nothing in it)
         auto on = [](int32_t n, auto *bus) { return n > 0 && bus && bus->channels > 0 && bus->pages && bus->pages[0]; };
         if (d.frames <= 0 || !on(d.outputCount, d.outputs))
@@ -207,19 +234,60 @@ struct Effect final : Made, Component, Processor, Controller {
     /// It goes on for as long as its echoes and its loops want.
     uint32_t tail() override { return UINT32_MAX; }
 
-    // As what is seen: nothing to turn from the project
+    // As what is seen: what the project automates
 
     Result setComponentState(Stream *) override { return OK; }
     Result setSeen(Stream *) override { return NOT_IMPLEMENTED; }
     Result getSeen(Stream *) override { return NOT_IMPLEMENTED; }
-    int32_t parameterCount() override { return 0; }
-    Result parameterInfo(int32_t, void *) override { return INVALID; }
-    Result parameterText(uint32_t, double, char16_t *) override { return INVALID; }
-    Result parameterValue(uint32_t, char16_t *, double &) override { return INVALID; }
-    double toPlain(uint32_t, double v) override { return v; }
-    double toNormalized(uint32_t, double v) override { return v; }
-    double parameter(uint32_t) override { return 0; }
-    Result setParameter(uint32_t, double) override { return INVALID; }
+    int32_t parameterCount() override { return PARAMETERS; }
+    Result parameterInfo(int32_t which, Parameter &to) override
+    {
+        if (which < 0 || which >= PARAMETERS)
+            return INVALID;
+        to = {(uint32_t)which, {}, {}, {}, param_most(which), 0, 0, CAN_AUTOMATE | (which < 2 ? IS_LIST : 0)};
+        char name[16];
+        param_name(which, name);
+        wide(name, to.title);
+        wide(name, to.shortTitle);
+        return OK;
+    }
+    Result parameterText(uint32_t id, double v, char16_t *to) override
+    {
+        if (id >= PARAMETERS || !to)
+            return INVALID;
+        char text[16];
+        param_text(id, value_of(id, v), text);
+        wide(text, to);
+        return OK;
+    }
+    Result parameterValue(uint32_t id, char16_t *text, double &v) override
+    {
+        if (id >= PARAMETERS || !text)
+            return INVALID;
+        for (int value = 0; value <= param_most(id); value++) {
+            char its[16];
+            param_text(id, value, its);
+            int i = 0;
+            while (its[i] && text[i] == (unsigned char)its[i])
+                i++;
+            if (!its[i] && !text[i])
+                return v = part_of(id, value), OK;
+        }
+        return NO;
+    }
+    double toPlain(uint32_t id, double v) override { return id < PARAMETERS ? value_of(id, v) : v; }
+    double toNormalized(uint32_t id, double v) override
+    {
+        return id < PARAMETERS ? v > 0 ? v < param_most(id) ? v / param_most(id) : 1 : 0 : v;
+    }
+    double parameter(uint32_t id) override { return id < PARAMETERS ? part_of(id, engine_param(engine, id)) : 0; }
+    Result setParameter(uint32_t id, double v) override
+    {
+        if (id >= PARAMETERS)
+            return INVALID;
+        engine_show(engine, id, value_of(id, v));
+        return OK;
+    }
     Result setHandler(Handler *now) override
     {
         swap(handler, now);

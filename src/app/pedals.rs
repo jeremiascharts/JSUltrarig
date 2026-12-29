@@ -134,6 +134,14 @@ struct Capture {
     id: usize,
     its: Nam,
     error: String,
+    /// What the automation of the project that it is in says of its switch. It isn't saved.
+    daw: Option<bool>,
+}
+impl Capture {
+    /// `set`, as the project has it: over what is remembered, and never in its place.
+    fn asked(&self, set: nam::Set) -> nam::Set {
+        nam::Set { on: self.daw.unwrap_or(set.on), ..set }
+    }
 }
 
 pub struct Pedal {
@@ -168,9 +176,12 @@ impl Pedal {
         let nam = self.nam.iter().map(|c| c.its.clone()).collect();
         Left { bank: self.bank.clone(), level, pan, late, at, chain, nam, follow, gate: self.gate.clone() }
     }
-    /// What one of its captures does where it is now, and what their gate does.
-    fn does(&self, its: &Nam) -> nam::Set {
-        its.set.get(self.follow, &self.bank, self.at)
+    /// What one of its captures has for where it is now; what it does there; and what their gate does.
+    fn has(&self, c: &Capture) -> nam::Set {
+        c.its.set.get(self.follow, &self.bank, self.at)
+    }
+    fn does(&self, c: &Capture) -> nam::Set {
+        c.asked(self.has(c))
     }
     fn gate_does(&self) -> nam::Gate {
         self.gate.get(self.follow, &self.bank, self.at)
@@ -198,7 +209,7 @@ impl Pedal {
             "gate": { "on": gate.on, "db": gate.db },
             "nam": self.nam.iter().map(|c| {
                 let name = c.its.file.strip_suffix(".nam").unwrap_or(&c.its.file);
-                let set = self.does(&c.its);
+                let set = self.does(c);
                 json!({ "id": c.id, "file": c.its.file, "name": name, "on": set.on, "in": set.input, "out": set.output,
                         "error": c.error })
             }).collect::<Vec<_>>(),
@@ -376,7 +387,7 @@ impl App {
             }
         }
         let id = s.number();
-        let nam: Vec<_> = left.nam.into_iter().map(|its| Capture { id: s.number(), its, error: String::new() }).collect();
+        let nam: Vec<_> = left.nam.into_iter().map(|its| Capture { id: s.number(), its, error: String::new(), daw: None }).collect();
         let captures = !nam.is_empty();
         s.pedals.push(Pedal {
             id,
@@ -398,7 +409,8 @@ impl App {
             plays: None,
         });
         s.pedals.sort_by_key(|p| p.place);
-        self.ports[place].follow(left.follow);
+        // (inside a DAW, for the parameters to know where it is, and to be taken where they say)
+        self.ports[place].follow(left.follow || self.in_daw());
         let i = s.pedals.iter().position(|p| p.id == id);
         if let Some(i) = i.filter(|_| captures) {
             self.read_captures(s, i);
@@ -417,7 +429,7 @@ impl App {
     /// Its captures and their gate do what they are to where it is now.
     fn sync(&self, p: &Pedal) {
         for c in &p.nam {
-            let _ = self.orders.send(Order::NamSet(p.place, c.id, p.does(&c.its)));
+            let _ = self.orders.send(Order::NamSet(p.place, c.id, p.does(c)));
         }
         let _ = self.orders.send(Order::NamGate(p.place, p.gate_does()));
     }
@@ -427,7 +439,7 @@ impl App {
         let turn = s.number();
         let p = &mut s.pedals[i];
         p.reading = turn;
-        let list: Vec<_> = p.nam.iter().map(|c| (c.id, c.its.file.clone(), p.does(&c.its))).collect();
+        let list: Vec<_> = p.nam.iter().map(|c| (c.id, c.its.file.clone(), p.does(c))).collect();
         s.loading += 1;
         let run = move || {
             let read: Vec<_> = list.into_iter().map(|(id, name, set)| (id, self.slot(id, &name, set))).collect();
@@ -442,7 +454,7 @@ impl App {
                 match slot {
                     Ok(mut slot) => {
                         // (a hand may have moved it meanwhile, or the pedal may have moved)
-                        slot.set(c.its.set.get(p.follow, &p.bank, p.at));
+                        slot.set(c.asked(c.its.set.get(p.follow, &p.bank, p.at)));
                         chain.0.push(slot);
                         c.error.clear();
                     }
@@ -478,7 +490,7 @@ impl App {
             // (one that is added to a pedal that follows plays where it is, and nowhere else)
             let mut set = PerPreset::<nam::Set>::default();
             set.put(p.follow, &p.bank, p.at, nam::Set { on: true, input: 0, output: 0 });
-            p.nam.push(Capture { id, its: Nam { file: name, set }, error: String::new() });
+            p.nam.push(Capture { id, its: Nam { file: name, set }, error: String::new(), daw: None });
             i
         };
         self.read_captures(&mut s, i);
@@ -512,11 +524,13 @@ impl App {
         let mut s = self.lock();
         let (i, k) = Self::find_nam(&s, id, slot)?;
         let p = &mut s.pedals[i];
-        let was = p.does(&p.nam[k].its);
+        let was = p.has(&p.nam[k]);
         let (input, output) = (input.unwrap_or(was.input), output.unwrap_or(was.output));
         let set = nam::Set { on: on.unwrap_or(was.on), input, output };
         p.nam[k].its.set.put(p.follow, &p.bank, p.at, set);
-        let _ = self.orders.send(Order::NamSet(p.place, slot, set));
+        // (its switch is the hand's again)
+        p.nam[k].daw = p.nam[k].daw.filter(|_| on.is_none());
+        let _ = self.orders.send(Order::NamSet(p.place, slot, p.does(&p.nam[k])));
         self.keep(&mut s);
         Ok(())
     }
@@ -542,14 +556,49 @@ impl App {
         if !on {
             p.gate.base = p.gate_does();
             for k in 0..p.nam.len() {
-                p.nam[k].its.set.base = p.does(&p.nam[k].its);
+                p.nam[k].its.set.base = p.has(&p.nam[k]);
             }
         }
         p.follow = on;
-        self.ports[p.place].follow(on);
+        self.ports[p.place].follow(on || self.in_daw());
         self.sync(p);
         self.keep(&mut s);
         Ok(())
+    }
+
+    /// What the project's automation says of the switch of the capture number `k`, counting along the pedals.
+    /// Nothing, if there is none.
+    pub fn daw_nam(&self, mut k: usize, on: bool) {
+        let mut s = self.lock();
+        for i in 0..s.pedals.len() {
+            let p = &mut s.pedals[i];
+            let n = p.nam.len();
+            if let Some(c) = p.nam.get_mut(k) {
+                c.daw = Some(on);
+                self.sync(&s.pedals[i]);
+                return self.tell(&mut s);
+            }
+            k -= n;
+        }
+    }
+
+    /// Where the parameters that a project automates are, as the plugin reads it: the preset and the scene of
+    /// the first pedal (0: none), how many captures there are and, as bits, which of the first eight play. None:
+    /// not yet, something is on its way.
+    // shortcut: with several pedals at different places, the parameters show the first one's: one set of
+    // parameters for each, if somebody automates them apart.
+    pub fn daw_report(&self) -> Option<String> {
+        if self.ports.iter().any(|p| p.going()) || !self.all_on() {
+            return None;
+        }
+        let s = self.lock();
+        let [preset, scene] = s.pedals.first()?.at.map(|v| v + 1);
+        let (mut n, mut bits) = (0, 0);
+        for (p, c) in s.pedals.iter().flat_map(|p| p.nam.iter().map(move |c| (p, c))).take(8) {
+            bits |= u32::from(p.does(c).on) << n;
+            n += 1;
+        }
+        Some(format!("p {preset} {scene} {n} {bits}"))
     }
 
     /// The capture goes one place towards the guitar.
@@ -842,6 +891,7 @@ impl App {
         }
         self.clear(&mut s, i);
         let gone = s.pedals.remove(i);
+        self.ports[gone.place].follow(false); // (and nothing is asked of its place any more)
         s.pedals[0].chain = false; // (nothing feeds the first one)
         // (its place may be somebody else's next)
         let _ = self.orders.send(Order::Nam(gone.place, Box::default()));

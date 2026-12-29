@@ -43,7 +43,8 @@ La app trae el plugin, y lo instala el botón «Instalar el plugin» de sus Ajus
 - **Los presets, las pedaleras y sus bancos se guardan con el proyecto.** La primera vez son los de la app, y desde ahí ninguno toca los del otro. Lo que esté sin guardar en el editor no va con el proyecto.
 - **El retardo se lo dice al DAW,** que lo descuenta. Es sólo el de UltraRig: a 48 kHz, 192 muestras (4 ms) con una pedalera, sea cual sea el búfer, y en serie cada una suma las suyas. Es lo que tarda un preset con captura; UltraRig tarda 64 menos (1,3 ms) sin ella, y 64 más en los primeros 17 segundos. A otra frecuencia, el plugin la convierte, y eso añade hasta 2 ms.
 - **Cada plugin es una pedalera entera** y ocupa un núcleo del procesador.
-- No se automatiza ni recibe MIDI del DAW. No hay versión AAX (Pro Tools): Avid exige su propia firma.
+- **Desde el DAW se automatizan** el preset, la escena y las ocho primeras capturas NAM (en el orden en que se ven, de la primera pedalera a la última), y con su mapeo MIDI se asignan a un controlador. «Sin cambio» deja la pedalera como está; con varias, el preset y la escena van a todas. Lo que el DAW active o apague de una captura no se guarda, y deja de mandar al tocar su interruptor. Lo que se cambia en la ventana del plugin se ve en los parámetros, pero no se graba como automatización. Al cambiar de preset hay un silencio muy corto y se pierde lo que no esté guardado: conviene poner el cambio un poco antes.
+- El MIDI de la pista no llega al plugin. No hay versión AAX (Pro Tools): Avid exige su propia firma.
 
 ### Con tu pedalera
 

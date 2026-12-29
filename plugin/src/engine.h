@@ -3,6 +3,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,9 +26,38 @@ uint32_t engine_latency(Engine *, double rate);
 void engine_state(Engine *, void (*to)(void *with, const uint8_t *bytes, size_t n), void *with);
 // 0: it isn't one of these.
 int engine_set_state(Engine *, const uint8_t *bytes, size_t n);
-// What has changed since this was last asked.
-enum { LATENCY = 1, STATE = 2 };
+// What has changed since this was last asked. (PARAMS: the program moved something that is automated.)
+enum { LATENCY = 1, STATE = 2, PARAMS = 4 };
 int engine_news(Engine *);
+
+// What a project automates, for both formats, each with its number for good: the preset (0: as it is; 1 to 32),
+// the scene (0: as it is; 1 to 4, as UltraRig's editor has them) and whether each of the first eight NAM
+// captures plays (0 or 1), counting along the pedals. `lib.rs` and `src/app/daw.rs` know the same.
+enum { PARAMETERS = 10, PRESETS = 32, SCENES = 4 };
+// The project sets one, from any thread.
+void engine_ask(Engine *, uint32_t id, int value);
+// What the project shows of it, without asking for it.
+void engine_show(Engine *, uint32_t id, int value);
+int engine_param(Engine *, uint32_t id);
+static inline int param_most(uint32_t id) { return id == 0 ? PRESETS : id == 1 ? SCENES : 1; }
+static inline void param_name(uint32_t id, char name[16])
+{
+    if (id < 2)
+        snprintf(name, 16, "%s", id ? "Escena" : "Preset");
+    else
+        snprintf(name, 16, "NAM %u", (unsigned)id - 1);
+}
+static inline void param_text(uint32_t id, int value, char text[16])
+{
+    if (id > 1)
+        snprintf(text, 16, "%s", value ? "Activa" : "Apagada");
+    else if (!value)
+        snprintf(text, 16, "Sin cambio");
+    else if (id == 1)
+        snprintf(text, 16, "%d", value);
+    else
+        snprintf(text, 16, "%d%c", (value + 3) / 4, "ABCD"[(value + 3) % 4]);
+}
 // 1: the address of its page. 0: what there is to say meanwhile. UTF-8, with its end.
 int engine_page(Engine *, char *out, size_t cap);
 

@@ -801,6 +801,18 @@ pub mod tests {
         goes(&mut rig, "PLOAD 1", [1, -1]);
         goes(&mut rig, "PLOAD 0", [0, 0]);
         goes(&mut rig, "SNAP 1", [0, 1]);
+        // taken there by the program (`Port::go`): another preset and, right after it, a scene of its own; then
+        // one with no scenes, and one with nothing in it, that leaves it where it was
+        let all = [([1, -1], [1, -1]), ([0, 1], [0, 1]), ([-1, 0], [0, 0]), ([1, 1], [1, -1]), ([0, -1], [0, 0])];
+        for (to, at) in all.into_iter().chain([([9, -1], [0, 0]), ([0, 1], [0, 1])]) {
+            port.go(to);
+            let mut out = Vec::new();
+            let blocks = (0..3000).find(|_| {
+                play(&mut rig, &mut out);
+                !port.going()
+            });
+            assert_eq!((blocks.is_some(), port.at()), (true, Some(at)), "{to:?}");
+        }
         // one that has the levels pushed to it asks when it wants: nobody asks for it
         let user = port.open().unwrap();
         assert!(port.send(user, None, b"LVLSUB 200\n"));
