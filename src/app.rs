@@ -195,9 +195,10 @@ impl State {
         self.numbers
     }
     /// Frames through all the pedals.
-    fn delay(&self) -> usize {
+    fn delay(&self, daw: bool) -> usize {
         let set = &self.settings;
-        rack::delay(set.side, self.pedals.len(), set.versions.get(&set.version).map_or(0, |k| k.delay))
+        let each = set.versions.get(&set.version).map_or(0, |k| k.delay);
+        rack::delay(set.side, self.pedals.len(), each, daw.then(|| crate::rig::early(&set.version)))
     }
 }
 
@@ -671,7 +672,7 @@ impl App {
             Now::Error(e) => ("error", &e[..]),
         };
         let ms = |frames: usize| frames as f64 / 48.;
-        let pedal = ms(s.delay());
+        let pedal = ms(s.delay(self.line.is_some()));
         let card = ms(s.figures.delay + s.figures.card);
         json!({
             "app": env!("CARGO_PKG_VERSION"),

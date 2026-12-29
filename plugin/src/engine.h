@@ -19,8 +19,8 @@ void engine_start(Engine *);
 // silence; offline, it waits for it.
 void engine_process(Engine *, double rate, int most, int offline, const float *const *in, int ins, float *const *out,
                     int outs, int n);
-// The frames that the sound comes later, at that rate and with that `most`.
-uint32_t engine_latency(Engine *, double rate, int most);
+// The frames that the sound comes later, at that rate.
+uint32_t engine_latency(Engine *, double rate);
 // What the project keeps: `to` is called once with it.
 void engine_state(Engine *, void (*to)(void *with, const uint8_t *bytes, size_t n), void *with);
 // 0: it isn't one of these.

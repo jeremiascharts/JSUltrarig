@@ -56,7 +56,7 @@ pub fn main() -> i32 {
             if now != was {
                 (was, changes) = (now, changes + 1);
             }
-            let is = (app.lock().delay(), changes);
+            let is = (app.lock().delay(true), changes);
             if said != Some(is) {
                 let _ = writeln!(out, "{} {}", is.0, is.1).and_then(|()| out.flush());
                 said = Some(is);
@@ -265,14 +265,13 @@ impl App {
                 if file == 1 {
                     self.wait_for_pedals();
                 }
-                LINK.open_waiting(most);
+                LINK.open_waiting(if file == 1 { 0 } else { most });
                 open = Some((most, file));
                 Owner::tell(self, Now::On(Has { buffer: most, ..Has::default() }));
             }
-            LINK.wait(n, LATE[file]);
             let mut out = vec![0; 8 * n];
             let (l, r) = out.split_at_mut(4 * n);
-            LINK.turn(&page, 132, [l, r], 132, false);
+            LINK.answer(&page, [l, r], LATE[file]);
             line.write_all(&out)?;
             if !poll::ready(line, STOPPED[file]) {
                 return Ok(());
@@ -299,8 +298,55 @@ mod tests {
         firmware::{tests::synthetic, TOP},
         keep::{tests::Dir, Memory},
         nam,
-        settings::{Left, Nam, PerPreset},
+        rig::{tests::firmware, Rig},
+        settings::{Known, Left, Nam, PerPreset},
     };
+    use std::net::TcpListener;
+
+    /// Through the real wiring: its pedal is switched on early, and what comes by the plugin's line is as late
+    /// as the plugin is told.
+    #[test]
+    #[ignore = "requiere ULTRARIG"]
+    fn a_project_is_as_late_as_it_says() {
+        let json = PathBuf::from(std::env::var_os("ULTRARIG").expect("ULTRARIG"));
+        let delay = Rig::start(&firmware(), None, Default::default()).unwrap().delay().unwrap();
+        let dir = Dir::new("daw-late");
+        let store = Store::new(dir.0.join(FOLDER)).unwrap();
+        let file = |p: PathBuf| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(p).unwrap());
+        store.begin("alpha15", &[file(json.with_extension("bin")), file(json)]).unwrap();
+        store.finish("alpha15").unwrap();
+        let versions = [("alpha15".into(), Known { delay, sum: String::new() })].into();
+        let set = Settings { versions, version: "alpha15".into(), check: false, first: false, ..Default::default() };
+        std::fs::write(store.file(SETTINGS), set.file()).unwrap();
+        let app = App::begin(&dir.0, store, Some(Mutex::default())).unwrap();
+
+        let there = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut plugin = TcpStream::connect(there.local_addr().unwrap()).unwrap();
+        assert!(app.connect(&mut there.accept().unwrap().0).unwrap());
+        plugin.read_exact(&mut [0; "HTTP/1.1 101 Switching Protocols\r\n\r\n".len()]).unwrap();
+        // a block of the DAW's, for a file so that it has time, with a click at its start or nothing
+        let mut block = |click: f32| {
+            let mut page = [0; 4 * 256];
+            page[..4].copy_from_slice(&click.to_le_bytes());
+            plugin.write_all(&[256u32, 256, 1].map(u32::to_le_bytes).concat()).unwrap();
+            plugin.write_all(&page).unwrap();
+            let mut out = [0; 8 * 256];
+            plugin.read_exact(&mut out).unwrap();
+            std::array::from_fn::<f32, 256, _>(|i| f32::from_le_bytes([0, 1, 2, 3].map(|k| out[4 * i + k])))
+        };
+        block(0.); // (the pedal is on from here)
+        let port = app.ports[app.lock().pedals[0].place];
+        let user = port.open().unwrap();
+        assert!(port.send(user, None, b"AUDIO THRU\n"));
+        (0..40).for_each(|_| {
+            block(0.);
+        });
+        let heard = [0.5, 0., 0., 0.].map(&mut block).concat();
+        let late = app.lock().delay(true);
+        assert_eq!((heard.iter().position(|v| v.abs() > 0.01), late), (Some(late), delay));
+        drop(plugin);
+        app.end();
+    }
 
     #[test]
     fn what_a_project_keeps_comes_back() {

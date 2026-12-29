@@ -81,8 +81,9 @@ principio. Su licencia no permite cambiar los topes, así que la app los supera 
                nivel, su posición y su retraso.
   La que sigue una cadena llena («Seguir en otra») recibe la salida de la anterior en mono, y no
   reserva procesador para un ampli.
-  En serie, cada pedalera añade entre 5 y 7 ms de retardo. Si en paralelo una lleva captura y la
-  otra no, pon un «Retraso» de 1,3 ms a la que no la lleva: así van juntas y no suenan huecas.
+  En serie, cada pedalera añade entre 5 y 7 ms de retardo (en un DAW, entre 4 y 5). Si en paralelo
+  una lleva captura y la otra no, pon un «Retraso» de 1,3 ms a la que no la lleva: así van juntas y
+  no suenan huecas.
   UltraRig 15 se adelanta 1,3 ms en el primer silencio, pasados unos veinte segundos. Una pedalera
   que nunca calla (mucha ganancia y sin puerta de ruido) no lo hace: dales entonces 1,3 ms más de
   «Retraso» a las otras.
@@ -126,9 +127,11 @@ VST3 (Cubase, Reaper, Live y los demás). Es el mismo UltraRig, como un efecto m
   él, con las capturas de las ranuras NAM: lo que cambies en el DAW no toca los de la app, ni al
   revés. Guarda el preset en el editor antes
   de guardar el proyecto: lo que esté sin guardar no va con él.
-- El retardo se lo dice al DAW, que lo descuenta al grabar y al mezclar. Tocando sí se nota: baja el
-  búfer del DAW a 128 o a 64. Mejor con el proyecto a 48 kHz, que es a lo que trabaja UltraRig: a
-  otra frecuencia, el plugin la convierte.
+- El retardo se lo dice al DAW, que lo descuenta al grabar y al mezclar. Es sólo el de UltraRig:
+  4 ms a 48 kHz con una pedalera y la alpha 15, tengas el búfer que tengas (con otra versión, el de esa
+  y 1,3 ms más). Al tocar se suma el de tu tarjeta: baja el búfer del DAW a 128 o a 64, y si oyes
+  chasquidos, súbelo un paso. Mejor con el proyecto a 48 kHz, que es a lo que trabaja UltraRig: a otra
+  frecuencia, el plugin la convierte.
 - Lo que descuenta es exacto con un preset que lleve captura. Sin ella, UltraRig llega 1,3 ms antes; y
   en los primeros 17 segundos, 1,3 ms después.
 - Cada plugin es una pedalera entera, y ocupa un núcleo del procesador. Si tienes varias pistas,

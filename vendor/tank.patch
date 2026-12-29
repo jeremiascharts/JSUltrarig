@@ -7969,17 +7969,16 @@
              ram.0[0x40 + i] = *w;
 --- vendor/fm1-soc/src/lib.rs
 +++ vendor/fm1-soc/src/lib.rs
-@@ -817,9 +817,22 @@
-             half.extend((0..words).map(|i| self.read32(adr.wrapping_add(i * 4))));
+@@ -818,11 +818,32 @@
              for &w in &half {
                  self.periph.audio.push(((w as i32) >> 8).clamp(-32768, 32767) as i16);
-+            }
+             }
 +            if let Some(out) = &mut self.periph.line_out {
 +                out.extend(half.iter().map(|&w| ((w as i32) << 8) >> 8));
-             }
++            }
              self.refill.half(adr, &half);
              self.refill.buf = half;
-+        }
+         }
 +        for (adr, words) in due.line_half.into_iter().flatten() {
 +            self.periph.line_halves += 1;
 +            for i in 0..words {
@@ -7989,10 +7988,21 @@
 +                });
 +                self.write32(adr.wrapping_add(i * 4), w as u32);
 +            }
-         }
++        }
      }
  
-@@ -1208,8 +1221,8 @@
++    /// The half that plays now, at the end of `out`, as `line_out` will have it once it has played. The firmware
++    /// filled it while the one before did, so whoever takes it now has the same samples a half sooner.
++    pub fn line_playing(&mut self, out: &mut Vec<i32>) {
++        if let Some((adr, words)) = self.periph.alnk_playing() {
++            out.extend((0..words).map(|i| ((self.read32(adr.wrapping_add(i * 4)) as i32) << 8) >> 8));
++        }
++    }
++
+     /// A USB cable to a host (usb.rs): the SIE answers, and a frame every millisecond.
+     pub fn usb_plug(&mut self) {
+         self.usb.plug(self.periph.hz);
+@@ -1208,8 +1229,8 @@
          self.periph.tick()
      }
      #[inline(always)]
@@ -8003,7 +8013,7 @@
      }
      fn jit_mem(&mut self) -> Option<fm1_core::JitMem> {
          Some(fm1_core::JitMem {
-@@ -1316,6 +1329,11 @@
+@@ -1316,6 +1337,11 @@
              return self.ram.read32(o as u32);
          }
          self.read32(addr)
@@ -8015,7 +8025,7 @@
      }
  
      #[inline(always)]
-@@ -1557,6 +1575,9 @@
+@@ -1557,6 +1583,9 @@
                  }
              }
              Region::Clk => {
@@ -8025,15 +8035,13 @@
                  if addr == 0x10008 && value & 8 != 0 && self.sfr_get(addr) & 8 == 0 && !self.cpu1_released_once {
                      // (once, as C1_CON's: set again later, with core 1 running, nothing would take
                      // the latch, and the runner would stop cpu0 after every block call)
-@@ -2036,9 +2057,53 @@
-         assert_eq!(soc.pending_irq(), None);
-         assert_eq!(soc.read32(CON0) & SIE_PND, 0);
+@@ -2038,7 +2067,54 @@
          assert_ne!(soc.read32(CON0) & SOF_PND, 0);
-+    }
-+
+     }
+ 
 +    /// A received half goes to RAM as the line's samples, silence where they run out; the half sent
 +    /// is kept with all its 24 bits while something takes them.
-+    #[test]
+     #[test]
 +    fn the_line_in_goes_to_ram_and_what_plays_comes_out() {
 +        let mut soc = Soc::new(1 << 20, vec![0; 256]);
 +        let (tx, rx) = (RAM_BASE + 0x1000, RAM_BASE + 0x2000);
@@ -8047,17 +8055,20 @@
 +        for (a, v) in [(0x10014, 0x100), (0x12e10, tx), (0x12e14, rx), (0x12e20, 8), (0x12e04, 0xd5), (0x12e00, 0x980)] {
 +            soc.write32(a, v);
 +        }
++        let mut playing = Vec::new();
++        soc.line_playing(&mut playing);
 +        soc.advance(4 * soc.periph.hz / 48_000);
 +        let got: Vec<i32> = (0..8).map(|i| soc.read32(rx + 4 * i) as i32).collect();
 +        assert_eq!(got, [-0x80_0000, 0x7f_ffff, -3, 4, 5, 6, 0, 0]);
 +        assert_eq!((soc.periph.line_halves, soc.periph.line_missing), (1, 2));
 +        let out = soc.periph.line_out.take().unwrap();
 +        assert_eq!((out.len(), out[0], out[7]), (8, -2, 0x7f_fff7));
-     }
- 
++        assert_eq!(playing, out); // (read while it played: the same)
++    }
++
 +    /// `line_hold`: idle time is jumped over while the line input has something, and not while it
 +    /// waits, neither by `idle` nor by a loop polling TIMER4.
-     #[test]
++    #[test]
 +    fn no_idle_jump_while_the_line_input_waits() {
 +        for (hold, fed, jumps) in [(false, false, true), (true, true, true), (true, false, false)] {
 +            let mut p = Soc::new(1 << 20, vec![0; 256]).periph;
@@ -8079,7 +8090,7 @@
      fn fm1_lcd_timing_is_the_socs_own() {
          // `Soc::lcd_timed`, per machine (no process-wide switch): the FM-1's LCD DMA is busy for
          // its time on the wire only with it; without, done at once (polls finish)
-@@ -2155,6 +2220,9 @@
+@@ -2155,6 +2231,9 @@
      fn wr(&mut self, a: u32, v: u32) {
          self.write32(a, v)
      }
@@ -8800,7 +8811,7 @@
      /// A UART byte the RX DMA wrote: (address, byte).
      pub uart_rx: Option<(u32, u8)>,
      /// A USB frame is due (the SoC runs the host's millisecond: usb.rs).
-@@ -549,9 +589,30 @@
+@@ -549,9 +589,42 @@
      }
  
      fn half_period(&self) -> u64 {
@@ -8829,17 +8840,28 @@
 +        }
 +    }
 +
++    /// The channel that plays: the first one set to send (none: 3, as ever).
++    fn alnk_tx(&self) -> usize {
++        (0..4).find(|&ch| self.alnk_ch(ch) & 3 != 0 && self.alnk_ch(ch) & 8 == 0).unwrap_or(3)
++    }
++
++    /// The half that plays now, that the next event takes: its address and words. None: the DMA is off.
++    pub(crate) fn alnk_playing(&self) -> Option<(u32, u32)> {
++        let words = self.alnk_len.max(2);
++        let at = self.alnk_adr[self.alnk_tx()].wrapping_add(self.alnk_half * words * 4);
++        (self.alnk_next != u64::MAX).then_some((at, words))
++    }
++
      fn enc_step(&self) -> u64 {
          // contacts move one quadrature state every 2 ms (SMK-37: 4 ms, the port's decoder takes a
          // state once it has held for two 1.6 ms scan frames)
-@@ -629,7 +690,16 @@
+@@ -629,7 +702,15 @@
          }
          if self.cycles >= self.alnk_next {
              let words = self.alnk_len.max(2);
 -            due.audio_half = Some((self.alnk_adr.wrapping_add(self.alnk_half * words * 4), words));
 +            let at = self.alnk_half * words * 4;
-+            // what plays: the first channel set to send (none: 3, as ever)
-+            let tx = (0..4).find(|&ch| self.alnk_ch(ch) & 3 != 0 && self.alnk_ch(ch) & 8 == 0).unwrap_or(3);
++            let tx = self.alnk_tx();
 +            due.audio_half = Some((self.alnk_adr[tx].wrapping_add(at), words));
 +            for ch in 0..4 {
 +                // (a channel set to receive before it has a buffer has nowhere to put it)
@@ -8850,7 +8872,7 @@
              self.alnk_half ^= 1;
              // every channel CON1 sets up pends with the block: FM1 Open's driver takes its
              // interrupt from the receive channel 0 (pending bit 4), the stock one from transmit
-@@ -639,7 +709,7 @@
+@@ -639,7 +720,7 @@
                      self.alnk_pend |= 0x10 << ch;
                  }
              }
@@ -8859,7 +8881,7 @@
              self.alnk_next += self.half_period();
              self.audio_halves += 1;
          }
-@@ -703,7 +773,13 @@
+@@ -703,7 +784,13 @@
              spi1_wire: old.spi1_wire,
              audio: old.audio,
              audio_halves: old.audio_halves,
@@ -8873,18 +8895,18 @@
              usb_next: old.usb_next,
              usb_period: old.usb_period,
              uart,
-@@ -773,6 +849,10 @@
-                 if (ch as usize) < 16 {
+@@ -774,6 +861,10 @@
                      self.adc_value[ch as usize] = value.min(1023);
                  }
-+            }
+             }
 +            Action::Pin { port, bit, low } => {
 +                let pins = &mut self.pins_low[port as usize];
 +                *pins = *pins & !(1 << bit) | u16::from(low) << bit;
-             }
++            }
              Action::Midi { b } => {
                  // a USB keyboard can send faster than the 31250-baud jack takes it: past a
-@@ -971,7 +1051,7 @@
+                 // second's worth of backlog the bytes are dropped rather than played late
+@@ -971,7 +1062,7 @@
              self.c1_cnt_reads = if self.cycles == self.c1_cnt_at { self.c1_cnt_reads + 1 } else { 0 };
              self.c1_cnt_at = self.cycles;
              self.core1_polls |= self.c1_cnt_reads >= 2;
@@ -8893,7 +8915,7 @@
              if self.cycles - self.last_cnt_read < 64 {
                  self.cnt_streak += 1;
              } else {
-@@ -1018,11 +1098,11 @@
+@@ -1018,11 +1109,11 @@
                  }
              }
              0x10908 => self.t5_prd,
@@ -8907,7 +8929,7 @@
              0x12e20 => self.alnk_len,
              // conversions are instant: done (bit 7) once started. Bit 4 reads as written
              // (Felucca's `|= 0x40` read-modify-write must keep it); the stock scan's "skip
-@@ -1060,8 +1140,9 @@
+@@ -1060,8 +1151,9 @@
              0x12128 => self.uart.hrxcnt,
              0x50004 if self.board == crate::Board::Smk37 => self.smk_pa_in(),
              0x501c4 if self.board == crate::Board::Smk37 => self.smk_ph_in(),
@@ -8918,7 +8940,7 @@
              _ => return None,
          })
      }
-@@ -1131,7 +1212,7 @@
+@@ -1131,7 +1223,7 @@
              }
              0x12e00 => {
                  let was = self.alnk_con0 & 0x800;
@@ -8927,7 +8949,7 @@
                  if was == 0 && v & 0x800 != 0 {
                      self.alnk_half = 0;
                      self.alnk_next = self.cycles + self.half_period();
-@@ -1142,7 +1223,7 @@
+@@ -1142,7 +1234,7 @@
              0x12e04 => self.alnk_con1 = v & 0xffff,
              0x12e08 => self.alnk_pend &= !((v & 0xf) << 4), // bits 0-3 clear pendings 4-7
              0x12e0c => self.alnk_con3 = v & 0xff,
@@ -8936,7 +8958,7 @@
              0x12e20 => self.alnk_len = v & 0xffff,
              0x13100 => {
                  // bit 6 with bit 4 (enable) starts a conversion, which finishes at once; with
-@@ -1354,19 +1435,41 @@
+@@ -1354,21 +1446,43 @@
  
      // ---- key matrix -----------------------------------------------------
  
@@ -8968,8 +8990,8 @@
              self.next_due = 0;
 +            self.asleep = next < event;
          }
-+    }
-+
+     }
+ 
 +    /// cpu0's next slice, of `cycles` at most, asleep since its last one ended (`asleep`): does it
 +    /// sleep on? Then the time has passed, no instruction run; else it goes on after its `idle`.
 +    pub fn sleep_on(&mut self, cycles: u64) -> bool {
@@ -8980,10 +9002,12 @@
 +        self.idle_cap = cycles;
 +        self.idle();
 +        self.cycles > from
-     }
- 
++    }
++
      /// An SPI1 transfer of `bytes` started at BAUD `baud` (the clock 60 MHz / (baud + 1): ~12 MHz at 4
-@@ -1961,10 +2064,17 @@
+     /// for the LCD, 6.67 MHz at 8 for the SMK-37's pad LEDs); with `irq` IRQ 16 at its end.
+     /// BAUD is the firmware's word, kept whole: a divider past 60 M clocks at 1 Hz, the slowest
+@@ -1961,10 +2075,17 @@
          assert!(!p.any_pending() && p.tick());
          p.advance(0);
          assert!(p.any_pending() && p.pending_irq_for(0).is_none(), "the tick is pending (and not enabled)");
@@ -9003,7 +9027,7 @@
          // nor with nothing to wait for (no event at all), nor with the skip off
          let mut p = Periph { skip_idle: true, cycles: 1000, ..Periph::default() };
          p.idle();
-@@ -1976,7 +2086,31 @@
+@@ -1976,7 +2097,31 @@
          assert_eq!((p.cycles, p.skipped), (1000, 0));
      }
  
@@ -9035,7 +9059,7 @@
      fn timer5_alnk_and_the_os_tick_at_100_mhz() {
          // their periods are whole cycles of the CPU clock, rounded down, and add up from there.
          // At 240 MHz every one is exact (40 cycles a TIMER5 count, 5440 a frame); at 100 MHz
-@@ -2032,7 +2166,33 @@
+@@ -2032,7 +2177,33 @@
          assert_eq!(Periph::audio_frames_at(p.cycles, p.hz), 100 * 64);
      }
  

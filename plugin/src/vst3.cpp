@@ -181,7 +181,7 @@ struct Effect final : Made, Component, Processor, Controller {
         return OK;
     }
     Result canProcess(int32_t sample) override { return sample == FLOATS ? OK : NO; }
-    uint32_t latency() override { return engine_latency(engine, how.rate, how.most); }
+    uint32_t latency() override { return engine_latency(engine, how.rate); }
     Result setup(Setup &now) override
     {
         if (now.sample != FLOATS)
