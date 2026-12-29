@@ -326,7 +326,10 @@ vuelva al abrir, un archivo que falta, y que rechace uno de 44.100 Hz y uno que 
 otra crea una pedalera en serie con su banco, que no aparta procesador para un ampli, y lo conserva al volver
 a abrir. Suma lo que cualquier pedalera más en serie: unos 5 ms.
 
-Sin probar: con una tarjeta de sonido, con capturas de verdad, en el Acer y en Windows.
+El paquete publicado, abierto en un Windows de GitHub, carga una captura A2 inventada y sigue abierto. Allí no
+hay tarjeta de sonido.
+
+Sin probar: con una tarjeta de sonido, con capturas de verdad y en el Acer.
 
 ========================================================================
 Lo que se sabe del Acer (procesador Intel, unos 8 GB, Windows 11)
