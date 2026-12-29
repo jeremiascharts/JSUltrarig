@@ -365,6 +365,7 @@ mod tests {
     #[test]
     #[ignore = "requiere ULTRARIG"]
     fn a_project_is_as_late_as_it_says() {
+        let _one = lock(&crate::app::tests::ONE);
         let json = PathBuf::from(std::env::var_os("ULTRARIG").expect("ULTRARIG"));
         let delay = Rig::start(&firmware(), None, Default::default()).unwrap().delay().unwrap();
         let dir = Dir::new("daw-late");
@@ -433,6 +434,7 @@ mod tests {
     #[test]
     #[ignore = "requiere ULTRARIG"]
     fn what_a_project_automates_gets_to_the_pedals_and_is_not_saved_for_its_captures() {
+        let _one = lock(&crate::app::tests::ONE);
         let dir = Dir::new("automation");
         let json = std::path::PathBuf::from(std::env::var_os("ULTRARIG").unwrap());
         let [its, bin] = [&json, &json.with_extension("bin")].map(|f| std::fs::read(f).unwrap());
