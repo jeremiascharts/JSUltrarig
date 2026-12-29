@@ -100,7 +100,8 @@ los presets.
   corta las notas, bájalo.
 - «Cambiar con el preset y la escena»: cada preset y escena recuerda qué ranuras suenan, su entrada,
   su salida y la puerta. Lo que cambies en la escena 1 vale para todo el preset, menos las escenas
-  que hayas cambiado; los presets que no has tocado usan lo que había antes de marcarla. Se
+  que hayas cambiado; los presets que no has tocado usan lo que había antes de marcarla. Si la
+  desmarcas, eso vuelve a sonar en todos; al marcarla otra vez, cada uno recupera lo suyo. Se
   recuerdan por el número del preset: si en el editor lo mueves o lo copias, no van con él.
 - Si la captura dice cuánto suena, sale igual de fuerte que en el plugin oficial de NAM.
 - No hay un número máximo: lo pone tu procesador. Si se oyen cortes, apaga o quita alguna, o añade

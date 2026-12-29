@@ -624,11 +624,18 @@ def the_captures_and_their_gate_change_with_the_preset_and_the_scene(a):
     a.close()
     a.open().on(1)
     there([0, 1], [True, True, False], True)
-    # no longer following: what it does is what it does in all of them
-    a.good("nam/follow", pedal=a.state["pedals"][0]["id"], on=False)
-    there([0, 1], [True, True, False], True)
+    # no longer following: in all of them, what there was before the box was ticked
+    id = a.state["pedals"][0]["id"]
+    a.good("nam/follow", pedal=id, on=False)
+    there([0, 1], [True, True, False])
     a.order(0, "PLOAD 1", "LVL")                       # (only an editor asks now)
-    there([1, -1], [True, True, False], True)
+    there([1, -1], [True, True, False])
+    # and ticked again, each one has its own again, and the others what they had
+    a.good("nam/follow", pedal=id, on=True)
+    there([1, -1], [True, False, True])
+    go("PLOAD 0", [0, 0], [False, True, False])
+    a.order(0, "PSAVE 2 TRES")                         # (one that was never touched)
+    go("PLOAD 2", [2, 0], [True, True, False])
 
 
 @test

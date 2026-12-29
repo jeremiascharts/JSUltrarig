@@ -6,7 +6,7 @@ use crate::{
     firmware::TOP,
     keep::Memory,
     migrate, nam,
-    port::{At, Device, Say},
+    port::{At, Device, Port, Say},
     rack::Player,
     rig::Rig,
     settings::{Left, Nam, PerPreset},
@@ -174,6 +174,13 @@ impl Pedal {
     }
     fn gate_does(&self) -> nam::Gate {
         self.gate.get(self.follow, &self.bank, self.at)
+    }
+    /// Its captures and their gate do what they are to where it is now.
+    fn sync(&self, orders: &Sender<Order<On>>) {
+        for c in &self.nam {
+            let _ = orders.send(Order::NamSet(self.place, c.id, self.does(&c.its)));
+        }
+        let _ = orders.send(Order::NamGate(self.place, self.gate_does()));
     }
     /// The files of its captures that nothing is wrong with.
     pub fn playing(&self) -> impl Iterator<Item = String> + '_ {
@@ -414,14 +421,6 @@ impl App {
         nam::Slot::load(id, &file, set)
     }
 
-    /// Its captures and their gate do what they are to where it is now.
-    fn sync(&self, p: &Pedal) {
-        for c in &p.nam {
-            let _ = self.orders.send(Order::NamSet(p.place, c.id, p.does(&c.its)));
-        }
-        let _ = self.orders.send(Order::NamGate(p.place, p.gate_does()));
-    }
-
     /// Reads the captures of the pedal number `i`, and puts them at its input once they are all read.
     fn read_captures(&'static self, s: &mut State, i: usize) {
         let turn = s.number();
@@ -533,21 +532,15 @@ impl App {
         Ok(())
     }
 
-    /// Whether its captures and their gate change with the preset and the scene. Switched off, what they do now is
-    /// what they do in all of them: nothing is heard to change.
+    /// Whether its captures and their gate change with the preset and the scene. Switched off, they do in all of them
+    /// what they did before (`base`), and what each has of its own stays for the next time.
     pub fn follow_nam(&self, id: usize, on: bool) -> Result<(), String> {
         let mut s = self.lock();
         let i = s.find(id)?;
         let p = &mut s.pedals[i];
-        if !on {
-            p.gate.base = p.gate_does();
-            for k in 0..p.nam.len() {
-                p.nam[k].its.set.base = p.does(&p.nam[k].its);
-            }
-        }
         p.follow = on;
         self.ports[p.place].follow(on);
-        self.sync(p);
+        p.sync(&self.orders);
         self.keep(&mut s);
         Ok(())
     }
@@ -658,7 +651,7 @@ impl App {
                 s.editors[place].1 = plays.version.clone();
                 back = self.orders.send(Order::Put(place, plays.turn, Box::new(on))).err();
                 s.pedals[i].plays = Some(plays);
-                self.sync(&s.pedals[i]);
+                s.pedals[i].sync(&self.orders);
                 self.tune(&s);
             }
             Err(e) => {
@@ -674,7 +667,7 @@ impl App {
                         self.ports[place].again(); // (its editor had let go of it)
                         // (where it is in the bank it had, and what its captures do there)
                         self.look_where(&mut s);
-                        self.sync(&s.pedals[i]);
+                        s.pedals[i].sync(&self.orders);
                     }
                     old => {
                         (p.is, p.text) = (Is::Failed, e);
@@ -886,7 +879,7 @@ impl App {
             (p.turn, p.is) = (was.turn, Is::On);
             self.ports[p.place].again(); // (the same)
             self.look_where(&mut s);
-            self.sync(&s.pedals[i]);
+            s.pedals[i].sync(&self.orders);
             self.keep(&mut s);
         } else {
             self.boot(&mut s, i);
@@ -943,17 +936,7 @@ impl App {
 
     /// Where each one is now, to be remembered, and for its captures to go with it.
     pub(super) fn look_where(&self, s: &mut State) {
-        let mut moved = false;
-        for p in s.pedals.iter_mut().filter(|p| p.is == Is::On) {
-            let at = self.ports[p.place].at().unwrap_or(p.at);
-            if at != p.at {
-                (p.at, moved) = (at, true);
-                if p.follow {
-                    self.sync(p);
-                }
-            }
-        }
-        if moved {
+        if moves(&mut s.pedals, &self.ports, &self.orders) {
             self.keep(s);
         }
     }
@@ -1011,7 +994,7 @@ impl App {
         // (what is remembered of its presets goes with it: and stays too, for another version with a bank of its name)
         let stays = self.elsewhere(&s, &bank);
         s.rename_memory(&bank, &new, stays);
-        self.sync(&s.pedals[i]);
+        s.pedals[i].sync(&self.orders);
         self.keep(&mut s);
         Ok(())
     }
@@ -1053,6 +1036,22 @@ impl App {
     }
 }
 
+/// Each pedal that is on is where its port says, and a followed one's captures do what they do there. True: one of
+/// them has moved.
+fn moves(pedals: &mut [Pedal], ports: &[&Port], orders: &Sender<Order<On>>) -> bool {
+    let mut moved = false;
+    for p in pedals.iter_mut().filter(|p| p.is == Is::On) {
+        let at = ports[p.place].at().unwrap_or(p.at);
+        if at != p.at {
+            (p.at, moved) = (at, true);
+            if p.follow {
+                p.sync(orders);
+            }
+        }
+    }
+    moved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1075,5 +1074,47 @@ mod tests {
         assert!(fit(blank(0xb0000), 0xa4000).unwrap_err().contains("más nueva"));
         assert_eq!(carry(blank(0xb0000), 0xa4000), Ok(old.clone()));
         assert!(fit(old, 0xbf000).unwrap_err().contains("otro sitio"));
+    }
+
+    #[test]
+    fn a_followed_pedal_that_moves_has_its_captures_and_gate_told() {
+        struct Moved;
+        impl Device for Moved {
+            fn hear(&mut self, _: Say) {}
+            fn said(&mut self, to: &mut Vec<u8>) {
+                to.extend(b"LVL p=1 s=0\n");
+            }
+        }
+        let port = Port::new();
+        port.exchange(&mut Moved);
+        let set = |on| nam::Set { on, input: 0, output: 0 };
+        let mut its = PerPreset { base: set(true), ..Default::default() };
+        its.put(true, "A", [1, 0], set(false));
+        let gate = PerPreset { base: nam::Gate { on: true, db: -50 }, ..Default::default() };
+        let capture = Capture { id: 7, its: Nam { file: "a.nam".into(), set: its }, error: String::new() };
+        let mut pedals = [Pedal {
+            id: 1,
+            place: 0,
+            bank: "A".into(),
+            is: Is::On,
+            text: String::new(),
+            level: 0,
+            pan: 0,
+            late: 0,
+            at: [0, 0],
+            chain: false,
+            nam: vec![capture],
+            reading: 0,
+            follow: true,
+            gate,
+            turn: 0,
+            stop: Arc::default(),
+            plays: None,
+        }];
+        let (orders, sent) = std::sync::mpsc::channel();
+        assert!(moves(&mut pedals, &[&port], &orders));
+        let told: Vec<_> = sent.try_iter().collect();
+        assert!(matches!(told[..], [Order::NamSet(0, 7, s), Order::NamGate(0, g)] if s == set(false) && g.on));
+        assert!(!moves(&mut pedals, &[&port], &orders) && sent.try_recv().is_err(), "where it was: nothing to tell");
     }
 }
