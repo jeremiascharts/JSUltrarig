@@ -11,9 +11,13 @@ use std::{
     sync::mpsc::RecvTimeoutError::Timeout,
 };
 
-/// What a project keeps begins with this, and it isn't more than this once it is read.
+/// What a project keeps begins with this, or with the second once it has what 1.5 doesn't know of (it
+/// says then that it can't read it, and doesn't touch it). And it isn't more than this once it is read.
 const KEPT: &[u8; 8] = b"JSURDAW\x01";
+const NEWER: &[u8; 8] = b"JSURDAW\x02";
 const MOST_KEPT: usize = 64 << 20;
+/// What the name of a part that is a capture's file begins with. (No bank's name has a slash.)
+const CAPTURE: &str = "nam/";
 /// Between two looks at whether there is something to do.
 const PAUSE: Duration = Duration::from_millis(3);
 /// Between two looks at what the plugin has to know.
@@ -79,8 +83,9 @@ fn begin(mine: &Path) -> Result<(&'static App, String), String> {
     Ok((app, site::start(app)?))
 }
 
-/// The settings, and the banks that its pedals have or that aren't as the app's are.
-fn pack(set: &Settings, mine: &Store, app: &Store) -> Vec<u8> {
+/// The settings, the banks that its pedals have or that aren't as the app's are, and the captures at their
+/// inputs. `played`: those that are playing.
+fn pack(set: &Settings, mine: &Store, app: &Store, played: &[String]) -> Vec<u8> {
     let mut all = Vec::new();
     let mut put = |part: &[u8]| {
         all.extend((part.len() as u32).to_le_bytes());
@@ -100,7 +105,25 @@ fn pack(set: &Settings, mine: &Store, app: &Store) -> Vec<u8> {
             put(&file);
         }
     }
-    [KEPT, &deflate::compress_to_vec(&all, 6)[..]].concat()
+    let mut captures: Vec<_> = set.pedals.iter().flat_map(|p| &p.nam).map(|n| &n.file).collect();
+    captures.sort_unstable();
+    captures.dedup();
+    for file in captures {
+        match keep::insist(|| std::fs::read(mine.nam(file))) {
+            Ok(bytes) => {
+                put(format!("{CAPTURE}{file}").as_bytes());
+                put(&bytes);
+            }
+            // (the same as with a bank: it was there, and now it isn't)
+            Err(_) if played.contains(file) => return Vec::new(),
+            Err(_) => {}
+        }
+    }
+    if all.len() > MOST_KEPT {
+        return Vec::new(); // (it would never be read back)
+    }
+    let newer = set.pedals.len() > 8 || set.pedals.iter().any(|p| p.chain || !p.nam.is_empty());
+    [if newer { NEWER } else { KEPT }, &deflate::compress_to_vec(&all, 6)[..]].concat()
 }
 
 /// Leaves in `mine` what the project had kept, or the app's settings if this is the first time.
@@ -109,7 +132,7 @@ fn unpack(kept: &[u8], app: &Store, mine: &Store) -> Result<(), String> {
     let all = match kept {
         [] => Vec::new(),
         // (without going on: the next time that it is kept, it would be lost)
-        _ => kept.strip_prefix(KEPT).and_then(read).ok_or(
+        _ => kept.strip_prefix(KEPT).or_else(|| kept.strip_prefix(NEWER)).and_then(read).ok_or(
             "Lo que guardaba este proyecto está dañado, o es de una versión más nueva de JS UltraRig.",
         )?,
     };
@@ -136,9 +159,13 @@ fn unpack(kept: &[u8], app: &Store, mine: &Store) -> Result<(), String> {
     }
     std::fs::create_dir_all(mine.banks_folder(&set.version)).map_err(|e| format!("No se pudo crear la carpeta: {e}"))?;
     while let (Some(bank), Some(file)) = (next(), next()) {
+        let bank = String::from_utf8_lossy(bank);
+        if let Some(capture) = bank.strip_prefix(CAPTURE) {
+            mine.put_nam(capture, file)?;
+            continue;
+        }
         let memory = keep::decode(file).ok_or("está dañado".to_string());
         let memory = memory.and_then(|m| if let Some(start) = start { carry(m, start) } else { Ok(m) });
-        let bank = String::from_utf8_lossy(bank);
         let done = memory.and_then(|m| mine.create(&set.version, &bank, &m));
         done.map_err(|e| format!("El banco «{bank}» del proyecto: {e}"))?; // (the same: it would be lost)
     }
@@ -151,8 +178,14 @@ impl App {
     pub fn pack(&self) -> Vec<u8> {
         let mut s = self.lock();
         self.look_where(&mut s);
-        let set = self.all_written(s).settings.clone();
-        pack(&set, &self.store, &Store::app(window::the_apps().join(FOLDER)))
+        let s = self.all_written(s);
+        let (set, played) = (s.settings.clone(), s.pedals.iter().flat_map(Pedal::playing).collect::<Vec<_>>());
+        drop(s);
+        let kept = pack(&set, &self.store, &Store::app(window::the_apps().join(FOLDER)), &played);
+        if kept.is_empty() && set.pedals.iter().any(|p| !p.nam.is_empty()) {
+            self.fail("Lo último no se ha podido guardar con el proyecto: falta un archivo, o las capturas pasan de 64 MB.");
+        }
+        kept
     }
 
     /// It is another one when there is something new to keep.
@@ -259,7 +292,7 @@ mod tests {
     use crate::{
         firmware::{tests::synthetic, TOP},
         keep::{tests::Dir, Memory},
-        settings::Left,
+        settings::{Left, Nam},
     };
 
     #[test]
@@ -275,7 +308,7 @@ mod tests {
         for (bank, with) in [("Uno", 1), ("Dos", 2), ("Tres", 3)] {
             app.create("alpha15", bank, &memory(with)).unwrap();
         }
-        let left = Left { bank: "Uno".into(), level: 0, pan: 0, late: 0, at: [7, 1] };
+        let left = Left { bank: "Uno".into(), level: 0, pan: 0, late: 0, at: [7, 1], chain: false, nam: vec![] };
         let set = Settings { version: "alpha15".into(), gain: 3, pedals: vec![left], ..Default::default() };
         std::fs::write(app.file(SETTINGS), set.file()).unwrap();
 
@@ -294,7 +327,8 @@ mod tests {
         // what changes here is its own; and what changes in the app, only what it didn't have as its own
         own.gain = -2;
         keep::save(&one.bank("alpha15", "Dos"), &memory(9)).unwrap();
-        let kept = pack(&own, &one, &app);
+        let kept = pack(&own, &one, &app, &[]);
+        assert!(kept.starts_with(KEPT)); // (one with nothing new is still read by 1.5)
         for bank in ["Uno", "Dos", "Tres"] {
             keep::save(&app.bank("alpha15", bank), &memory(5)).unwrap();
         }
@@ -304,13 +338,28 @@ mod tests {
         own.version = "alpha16".into();
         std::fs::create_dir_all(one.banks_folder("alpha16")).unwrap();
         keep::save(&one.bank("alpha16", "Uno"), &memory(1)).unwrap();
-        let (three, set) = project("c", &pack(&own, &one, &app));
+        let (three, set) = project("c", &pack(&own, &one, &app, &[]));
         assert_eq!((set.version, has(&three, "Uno"), has(&three, "Dos")), ("alpha15".into(), 1, 5));
         // what can't be read isn't taken for nothing; nor is there anything to keep without its banks
         let four = Store::project(dir.0.join("d"), dir.0.join("app"));
-        assert!(unpack(&kept[..kept.len() - 9], &app, &four).is_err() && unpack(b"JSURDAW\x02", &app, &four).is_err());
-        std::fs::remove_file(two.bank("alpha15", "Uno")).unwrap();
+        assert!(unpack(&kept[..kept.len() - 9], &app, &four).is_err() && unpack(b"JSURDAW\x03x", &app, &four).is_err());
+        // a capture goes with the project, and it is its own there
         own.version = "alpha15".into();
-        assert!(pack(&own, &two, &app).is_empty());
+        app.add_nam("Plexi.nam", b"una captura").unwrap();
+        // (in a project, another one of that name doesn't take the app's place)
+        assert_eq!(one.add_nam("Plexi.nam", b"otra").unwrap(), "Plexi 2.nam");
+        assert_eq!(one.add_nam("Plexi.nam", b"una captura").unwrap(), "Plexi.nam");
+        own.pedals[0].nam = vec![Nam { file: "Plexi.nam".into(), on: true, input: 0, output: -3 }];
+        let kept = pack(&own, &one, &app, &[]);
+        assert!(kept.starts_with(NEWER));
+        std::fs::remove_file(app.nam("Plexi.nam")).unwrap();
+        let (five, set) = project("e", &kept);
+        assert_eq!((set.pedals, std::fs::read(five.nam("Plexi.nam")).unwrap()), (own.pedals.clone(), b"una captura".to_vec()));
+        // one that was playing and isn't there: nothing, and the plugin keeps what it had
+        std::fs::remove_file(five.nam("Plexi.nam")).unwrap();
+        assert!(pack(&own, &five, &app, &["Plexi.nam".into()]).is_empty());
+        assert!(!pack(&own, &five, &app, &[]).is_empty());
+        std::fs::remove_file(two.bank("alpha15", "Uno")).unwrap();
+        assert!(pack(&own, &two, &app, &[]).is_empty());
     }
 }

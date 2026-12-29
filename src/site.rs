@@ -24,6 +24,8 @@ const SILENT: Duration = Duration::from_secs(2);
 /// What it says at a time, and a bank's file, at most.
 const BODY: usize = 64 << 10;
 const BANK: usize = 2 << 20;
+/// A NAM capture's file, at most.
+const NAM: usize = 16 << 20;
 
 /// Serves it from now until the program ends. Its address.
 pub fn start(app: &'static App) -> std::result::Result<String, String> {
@@ -55,6 +57,11 @@ fn answer(t: &mut Talk, app: &'static App) -> Result<Then> {
                     app.new_bank(id.unwrap_or(0), stem, Some(m), true)
                 });
             said(t, done.map(|()| json!({})))?
+        }
+        ("POST", "nam/load") => {
+            let (id, name) = (t.number("pedal"), t.query("name").unwrap_or_default());
+            let file = t.body(NAM)?;
+            said(t, app.add_nam(id.unwrap_or(0), &name, &file).map(|()| json!({})))?
         }
         ("POST", what) if what.starts_with("do/") => {
             let body = t.body(BODY)?;
@@ -148,12 +155,19 @@ fn act(app: &'static App, what: &str, with: &Value) -> std::result::Result<Value
         "privacy" => crate::sound::privacy(),
         "mode" => app.set_side(text("mode") == "parallel"),
         "pedal/add" => return Ok(json!({ "id": app.add_pedal()? })),
+        "pedal/continue" => return Ok(json!({ "id": app.continue_pedal(id("id"))? })),
         "pedal/remove" => app.remove_pedal(id("id"))?,
         "pedal/set" => {
             let its = |name: &str, range| within(&with[name], range);
             let pan = its("pan", &settings::PAN);
             app.set_pedal(id("id"), its("level", &settings::LEVEL), pan, its("late", &settings::LATE))?
         }
+        "nam/set" => {
+            let db = |name: &str| within(&with[name], &settings::NAM);
+            app.set_nam(id("pedal"), id("slot"), with["on"].as_bool(), db("in"), db("out"))?
+        }
+        "nam/up" => app.up_nam(id("pedal"), id("slot"))?,
+        "nam/remove" => app.remove_nam(id("pedal"), id("slot"))?,
         "bank/open" => app.open_bank(id("pedal"), text("bank"))?,
         "bank/new" => app.new_bank(id("pedal"), text("name"), None, false)?,
         "bank/copy" => app.copy_bank(id("pedal"), text("name"))?,

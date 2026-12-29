@@ -18,6 +18,7 @@
   <div class="fader" id="gain" data-name="Entrada" data-low="-20" data-high="20" data-home="0"></div>
   <div class="fader" id="volume" data-name="Salida" data-low="-60" data-high="0" data-home="-12"></div>
   <button id="health" title="Retardo de la guitarra a los altavoces"></button>
+  <button id="nam" class="quiet" aria-expanded="false" aria-controls="slots-panel" title="Tus capturas NAM, antes de la pedalera">NAM</button>
   <button id="settings" class="quiet" aria-expanded="false" aria-controls="sheet">Ajustes</button>
 </header>
 
@@ -92,10 +93,22 @@
   <p id="about" class="small"></p>
 </aside>
 
+<aside id="slots-panel" aria-labelledby="slots-title" hidden>
+  <header>
+    <h2 id="slots-title">Capturas NAM</h2>
+    <button id="slots-close" class="quiet">Cerrar</button>
+  </header>
+  <p class="small">La guitarra pasa por ellas, de arriba abajo, antes de entrar en la pedalera que estás viendo. Son de la pedalera: no cambian con el preset.</p>
+  <ol id="slots"></ol>
+  <button id="slot-add" class="main">Cargar un .nam</button>
+  <p class="small">También puedes arrastrarlo aquí.</p>
+  <p id="slots-load" class="small"></p>
+</aside>
+
 <div id="menu" role="menu" hidden></div>
 <div id="notes" role="status" aria-live="polite"></div>
 <dialog id="ask"><form method="dialog"><h2></h2><p></p><input type="text" maxlength="40" spellcheck="false" hidden><div class="row"></div></form></dialog>
-<div id="drop" hidden>Suelta el paquete para instalarlo</div>
+<div id="drop" hidden>Suelta aquí el archivo</div>
 <input type="file" id="file" multiple hidden>
 <script src="app.js"></script>
 </html>

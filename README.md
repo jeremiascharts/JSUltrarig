@@ -14,6 +14,7 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 | Editor oficial | Funciona, con la página de su autor sin cambios |
 | Actualizar UltraRig | La app avisa de cada versión, la descarga, la prueba y pasa los bancos. Se puede volver a la anterior |
 | Varias pedaleras a la vez, y bancos sin límite | Funcionan |
+| Ranuras NAM propias: varias capturas `.nam` por pedalera | Probadas con capturas de ejemplo. Falta oírlas con las tuyas, y medir cuántas caben en el Acer ([Ranuras NAM](#ranuras-nam)) |
 | Sonido en directo por ASIO | En uso en un Acer con procesador Intel y Windows 11. Con la 1.0.0, las cadenas más cargadas se cortaban allí de vez en cuando. La 1.1.0 calcula lo mismo con menos trabajo ([Velocidad](#velocidad)), y falta oírla en él |
 | Sonido en directo en el Mac | Probado con tarjetas virtuales: lo que sale vuelve con el retardo que la app declara. Falta oírlo con una de verdad |
 | Dentro de un DAW | Plugin VST3 para Windows y Mac, y Audio Unit para Mac ([Dentro de un DAW](#dentro-de-un-daw)). Probado con REAPER en los dos sistemas, y con los validadores pluginval y auval |
@@ -79,11 +80,17 @@ Los topes de memoria y de bloques son constantes del firmware de UltraRig, y su 
 | Capturas guardadas | 15 | 15 por banco |
 | Cajas guardadas | 8 | 8 por banco |
 | Bloques a la vez | 16 | 16 por pedalera |
-| Capturas a la vez | 1 | 1 por pedalera |
+| Capturas a la vez | 1 | 1 por pedalera, y las que aguante el procesador en las [ranuras NAM](#ranuras-nam) |
 
-Caben hasta 8 pedaleras, y siempre una menos que hilos tenga el procesador. Cada una necesita entre 120 y 170 MB de memoria y uno de los núcleos. En serie, la salida de una entra en la siguiente, en mono: la entrada de guitarra de la Tank-G lo es. En paralelo, la guitarra entra en todas y sus salidas se suman, cada una con su nivel, su posición y su retraso.
+Caben tantas pedaleras como hilos tenga el procesador, menos una. Cada una necesita entre 120 y 170 MB de memoria y uno de los núcleos. En serie, la salida de una entra en la siguiente, en mono: la entrada de guitarra de la Tank-G lo es. En paralelo, la guitarra entra en todas y sus salidas se suman, cada una con su nivel, su posición y su retraso.
 
-La cadena de UltraRig tiene dos mitades de hasta 10 bloques, y 16 como mucho entre las dos. La primera es mono. Su editor los pone todos en la segunda y a los 10 dice que está llena. Entonces la app le pide que pase a la primera los que van antes del ampli, y luego los siguientes de uno en uno, hasta el primer efecto que esté en estéreo (siempre lo están rotary, ping-pong, dual delay y las reverbs menos plate, spring y drip; coro, vibrato y delay vienen así, pero pasan si les pones «Mono»; trémolo y doubler vienen en mono), o la división que lo lleve o que sea en estéreo: hasta ahí suenan igual, muestra a muestra. Si por uno de esos quedan 15, el aviso dice que el 16 aún entra por el «+» del principio. Cuando ya no cabe ninguno, ofrece seguir en otra pedalera. En la primera mitad un efecto suena en mono, aunque después le pongas el estéreo, y las divisiones no tienen «L / R» ni «Abierta».
+La cadena de UltraRig tiene dos mitades de hasta 10 bloques, y 16 como mucho entre las dos. La primera es mono. Su editor los pone todos en la segunda y a los 10 dice que está llena. Entonces la app le pide que pase a la primera los que van antes del ampli, y luego los siguientes de uno en uno, hasta el primer efecto que esté en estéreo (siempre lo están rotary, ping-pong, dual delay y las reverbs menos plate, spring y drip; coro, vibrato y delay vienen así, pero pasan si les pones «Mono»; trémolo y doubler vienen en mono), o la división que lo lleve o que sea en estéreo: hasta ahí suenan igual, muestra a muestra. Si por uno de esos quedan 15, el aviso dice que el 16 aún entra por el «+» del principio. Cuando ya no cabe ninguno, ofrece seguir en otra pedalera: la nueva recibe la salida de la anterior, en mono, no reserva procesador para un ampli que no tiene, y añade unos 5 ms. En la primera mitad un efecto suena en mono, aunque después le pongas el estéreo, y las divisiones no tienen «L / R» ni «Abierta».
+
+### Ranuras NAM
+
+El botón «NAM» de la barra abre las ranuras de la pedalera que se está viendo. La guitarra pasa por sus capturas `.nam`, de arriba abajo, antes de entrar en ella. Valen las A1 y las A2 a 48 kHz, también las que UltraRig no acepta en su bloque. No hay un número máximo: lo pone el procesador. Una captura A2 gasta alrededor del 2,5 % de un núcleo de un Apple M3 (medido con una de ejemplo), y corre en el núcleo de su pedalera; con más pedaleras se reparten entre núcleos.
+
+De cada una se elige si suena, la entrada, la salida y el orden. Si la captura dice cuánto suena, sale igual de fuerte que en el plugin oficial de NAM en su modo normalizado. Son de la pedalera y no cambian con el preset. Quedan en `datos/nam`, y en un DAW, dentro del proyecto. Las toca [nam-rs](https://github.com/OpenSauce/nam-rs); son código de esta app, no de UltraRig, que no se modifica.
 
 ## Retardo
 
@@ -221,6 +228,7 @@ Cada arreglo tiene su prueba.
 - **El código de este proyecto**, incluidos los cambios al emulador de `vendor/tank.patch`, tiene la licencia [PolyForm Noncommercial 1.0.0](LICENSE.md): se puede usar, cambiar y compartir, pero no con fines comerciales.
 - **UltraRig**, su firmware y su editor, es de Manuel Aguirre, con licencia [PolyForm Strict 1.0.0](https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md) y [avisos propios](https://github.com/manuaguirre9/ultrarig/blob/main/NOTICE.md). Permite el uso personal no comercial. No permite modificarlo ni hacer obras basadas en él, y sólo se pueden compartir gratis copias exactas de sus paquetes oficiales, junto con su `LICENSE.md` y su `NOTICE.md`. Este repositorio no contiene nada de UltraRig, y la app se comparte sin la carpeta `datos`.
 - **fm1-emu** es de Joakim Eriksson, licencia MIT, en `vendor/LICENSE`.
+- **nam-rs**, que toca las capturas de las ranuras NAM, licencia MIT. Cada paquete lleva la suya en `licencias`.
 - **WebView2** es de Microsoft: `vendor/webview2` lleva su cabecera, su biblioteca y su licencia.
 
 No subas los `.bin`, `.fwsc`, `.apk`, `.flash`, `.banco` ni los paquetes: `.gitignore` ya los excluye.

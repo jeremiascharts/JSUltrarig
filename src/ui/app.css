@@ -43,7 +43,7 @@ button.quiet:hover:not(:disabled) { color: var(--text); background: var(--field)
   background: var(--bar); border-bottom: 1px solid var(--line);
 }
 #bar > button { align-self: center; flex: none }
-#pedals { display: flex; flex: 0 1 auto; min-width: 0; overflow: hidden }
+#pedals { display: flex; flex: 0 1 auto; min-width: 0; overflow: auto hidden; scrollbar-width: none }
 .tab {
   display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 74px; max-width: 210px;
   border: 0; border-right: 1px solid var(--line); border-radius: 0; background: none;
@@ -72,7 +72,8 @@ button.quiet:hover:not(:disabled) { color: var(--text); background: var(--field)
 #news:hover { background: var(--gold2) }
 
 /* A fader with its level under it: what goes in, what comes out. */
-.fader { display: flex; align-items: center; gap: 9px; flex: 0 1 256px; min-width: 128px; padding: 0 10px; color: var(--soft); touch-action: none }
+/* (the faders take the room there is, so that the names of the pedals are never squeezed for them) */
+.fader { display: flex; align-items: center; gap: 9px; flex: 9999 1 128px; max-width: 256px; min-width: 128px; padding: 0 10px; color: var(--soft); touch-action: none }
 .fader .way { position: relative; flex: 1; min-width: 44px; height: 24px }
 .fader .way::before { content: ""; position: absolute; inset: 8px 0 auto; height: 2px; background: var(--line2) }
 .fader .home { position: absolute; top: 4px; width: 1px; height: 10px; background: var(--line2) }
@@ -132,13 +133,13 @@ button.quiet:hover:not(:disabled) { color: var(--text); background: var(--field)
 @keyframes blink { 50% { stroke: #0b1f20 } }
 
 /* ---- settings ---- */
-#sheet {
+aside {
   position: absolute; z-index: 2; top: 44px; right: 0; bottom: 0; width: 372px; overflow-y: auto;
   background: var(--panel); border-left: 1px solid var(--line2); padding: 16px 20px 24px;
   display: flex; flex-direction: column; gap: 14px;
 }
-#sheet header { display: flex; justify-content: space-between; align-items: center; margin-right: -10px }
-#sheet h2, dialog h2 { font-size: 27px; font-weight: 600; line-height: 1.1 }
+aside header { display: flex; justify-content: space-between; align-items: center; margin-right: -10px }
+aside h2, dialog h2 { font-size: 27px; font-weight: 600; line-height: 1.1 }
 #sheet h3 { font-size: 20px; font-weight: 600; border-top: 1px solid var(--line); padding-top: 14px; margin-top: 4px }
 #sheet form { display: grid; gap: 12px }
 label { display: grid; gap: 5px; color: var(--soft) }
@@ -156,6 +157,24 @@ input[type=checkbox] { accent-color: var(--signal); width: 16px; height: 16px; m
 #figures dd { margin: 0; text-align: right }
 #versions { display: grid; gap: 8px }
 #versions > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 34px }
+
+/* ---- the NAM captures of a pedal, in the order the guitar goes through them ---- */
+#nam { font-variant-numeric: tabular-nums }
+#slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px }
+#slots:empty { display: none }
+#slots li { position: relative; display: grid; gap: 8px; border: 1px solid var(--line2); border-radius: 2px; padding: 10px 12px }
+#slots li + li::before { content: ""; position: absolute; left: 20px; top: -15px; height: 14px; width: 2px; background: var(--signal) }
+#slots .head { display: flex; align-items: center; gap: 10px }
+#slots strong { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#slots [role=switch] { padding: 3px 10px; color: var(--soft); background: none; border-color: var(--line2) }
+#slots [aria-checked=true] { background: var(--signal); border-color: var(--signal); color: var(--ink); font-weight: 600 }
+#slots li:has([aria-checked=false]) :is(strong, label) { opacity: .55 }
+#slots label { grid-template-columns: 58px 1fr 52px; align-items: center }
+#slots input[type=range] { accent-color: var(--signal); width: 100% }
+#slots output { text-align: right; color: var(--text); font-variant-numeric: tabular-nums }
+#slots .row { justify-content: flex-end }
+#slots .row button { padding: 3px 8px }
+#slots .wrong { padding-left: 10px; border-left: 3px solid var(--red); user-select: text; -webkit-user-select: text }
 
 /* ---- a pedal's menu ---- */
 #menu {

@@ -11,6 +11,7 @@ mod keep;
 mod live;
 mod meter;
 mod migrate;
+mod nam;
 mod net;
 mod packages;
 mod poll;

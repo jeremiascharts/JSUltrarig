@@ -5,11 +5,11 @@ use super::*;
 use crate::{
     firmware::TOP,
     keep::Memory,
-    migrate,
+    migrate, nam,
     port::{At, Device, Say},
     rack::Player,
     rig::Rig,
-    settings::Left,
+    settings::{Left, Nam},
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -129,6 +129,17 @@ struct Plays {
     bank: String,
 }
 
+/// A NAM slot, and why it isn't playing if it can't.
+struct Capture {
+    id: usize,
+    its: Nam,
+    error: String,
+}
+
+fn set(n: &Nam) -> nam::Set {
+    nam::Set { on: n.on, input: n.input, output: n.output }
+}
+
 pub struct Pedal {
     id: usize,
     /// Its place among those that play. They are always in that order.
@@ -141,6 +152,11 @@ pub struct Pedal {
     pan: i32,
     late: i32,
     at: At,
+    /// Its chain is that of the one before it, going on.
+    chain: bool,
+    /// The NAM captures at its input, and the last time they were read.
+    nam: Vec<Capture>,
+    reading: usize,
     /// Its last start, and what puts an end to it.
     turn: usize,
     pub stop: Arc<AtomicBool>,
@@ -149,7 +165,13 @@ pub struct Pedal {
 
 impl Pedal {
     pub fn left(&self) -> Left {
-        Left { bank: self.bank.clone(), level: self.level, pan: self.pan, late: self.late, at: self.at }
+        let Self { level, pan, late, at, chain, .. } = *self;
+        let nam = self.nam.iter().map(|c| c.its.clone()).collect();
+        Left { bank: self.bank.clone(), level, pan, late, at, chain, nam }
+    }
+    /// The files of its captures that nothing is wrong with.
+    pub fn playing(&self) -> impl Iterator<Item = String> + '_ {
+        self.nam.iter().filter(|c| c.error.is_empty()).map(|c| c.its.file.clone())
     }
     /// `again`: how many times a version was installed over itself. Its page isn't the one it was.
     pub fn seen(&self, (url, version): &(String, String), again: usize) -> Value {
@@ -162,7 +184,12 @@ impl Pedal {
             "level": self.level,
             "pan": self.pan,
             "late": self.late,
+            "chain": self.chain,
             "text": self.text,
+            "nam": self.nam.iter().map(|c| {
+                let name = c.its.file.strip_suffix(".nam").unwrap_or(&c.its.file);
+                json!({ "id": c.id, "name": name, "on": c.its.on, "in": c.its.input, "out": c.its.output, "error": c.error })
+            }).collect::<Vec<_>>(),
         })
     }
 }
@@ -274,6 +301,27 @@ impl App {
         Ok(name)
     }
 
+    /// Where the chain of the pedal number `i` goes on: the bank named after its own, as it was left
+    /// the last time, or an empty one.
+    fn its_next_bank(&self, s: &mut State, i: usize) -> Result<String, String> {
+        // (with room for the rest in the 40 letters of a name)
+        let of: String = s.pedals[i].bank.split(" (sigue").next().unwrap_or_default().chars().take(29).collect();
+        for n in 1.. {
+            let name = if n == 1 { format!("{of} (sigue)") } else { format!("{of} (sigue {n})") };
+            match s.banks.iter().find(|b| b.to_lowercase() == name.to_lowercase()) {
+                Some(b) if s.owner(b).is_none() => return Ok(b.clone()),
+                Some(_) => {}
+                None => {
+                    let version = s.settings.version.clone();
+                    let name = self.store.create(&version, &name, &blank(s.memory()?))?;
+                    s.banks = self.store.banks(&version);
+                    return Ok(name);
+                }
+            }
+        }
+        unreachable!()
+    }
+
     // ---- On and off
 
     /// The pedals of the last time, or the first one, with the version that was in use.
@@ -285,7 +333,8 @@ impl App {
             s.notes.push((true, format!("Este equipo puede con {} pedaleras: faltan {lost} de las que había.", self.most)));
         }
         if s.pedals.is_empty() {
-            self.one_more(&mut s, Left { bank: String::new(), level: 0, pan: 0, late: 0, at: [0; 2] });
+            let bank = String::new();
+            self.one_more(&mut s, Left { bank, level: 0, pan: 0, late: 0, at: [0; 2], chain: false, nam: vec![] });
         }
         let last = s.settings.version.clone();
         let version = s.installed.iter().find(|v| **v == last).or(s.installed.first()).cloned();
@@ -309,6 +358,8 @@ impl App {
             }
         }
         let id = s.number();
+        let nam: Vec<_> = left.nam.into_iter().map(|its| Capture { id: s.number(), its, error: String::new() }).collect();
+        let captures = !nam.is_empty();
         s.pedals.push(Pedal {
             id,
             place,
@@ -319,12 +370,115 @@ impl App {
             pan: left.pan,
             late: left.late,
             at: left.at,
+            chain: left.chain,
+            nam,
+            reading: 0,
             turn: 0,
             stop: Arc::default(),
             plays: None,
         });
         s.pedals.sort_by_key(|p| p.place);
-        s.pedals.iter().position(|p| p.id == id)
+        let i = s.pedals.iter().position(|p| p.id == id);
+        if let Some(i) = i.filter(|_| captures) {
+            self.read_captures(s, i);
+        }
+        i
+    }
+
+    // ---- The NAM captures at their inputs
+
+    fn slot(&self, id: usize, its: &Nam) -> Result<nam::Slot, String> {
+        let file = keep::insist(|| std::fs::read(self.store.nam(&its.file)));
+        let file = file.map_err(|_| format!("No se encuentra el archivo «{}».", its.file))?;
+        nam::Slot::load(id, &file, set(its))
+    }
+
+    /// Reads the captures of the pedal number `i`, and puts them at its input once they are all read.
+    fn read_captures(&'static self, s: &mut State, i: usize) {
+        let turn = s.number();
+        let p = &mut s.pedals[i];
+        p.reading = turn;
+        let list: Vec<_> = p.nam.iter().map(|c| (c.id, c.its.clone())).collect();
+        s.loading += 1;
+        let run = move || {
+            let read: Vec<_> = list.into_iter().map(|(id, its)| (id, self.slot(id, &its))).collect();
+            let mut s = self.lock();
+            s.loading -= 1;
+            // (none: it has gone, or they are being read again, as they are now)
+            let Some(i) = s.pedals.iter().position(|p| p.reading == turn) else { return };
+            let p = &mut s.pedals[i];
+            let mut chain = nam::Chain::default();
+            for (id, slot) in read {
+                let Some(c) = p.nam.iter_mut().find(|c| c.id == id) else { continue };
+                match slot {
+                    Ok(mut slot) => {
+                        slot.set(set(&c.its)); // (a hand may have moved it meanwhile)
+                        chain.0.push(slot);
+                        c.error.clear();
+                    }
+                    Err(e) => c.error = e,
+                }
+            }
+            let _ = self.orders.send(Order::Nam(p.place, Box::new(chain)));
+            self.tell(&mut s);
+        };
+        let thread = std::thread::Builder::new().name("capturas".into()).stack_size(8 << 20);
+        if let Err(e) = thread.spawn(run) {
+            s.loading -= 1;
+            s.notes.push((true, format!("El sistema no deja leer las capturas: {e}")));
+        }
+    }
+
+    /// One more at the end of the pedal's captures, from a .nam file.
+    pub fn add_nam(&'static self, id: usize, name: &str, file: &[u8]) -> Result<(), String> {
+        // (tried before it is kept)
+        nam::Slot::load(0, file, nam::Set { on: true, input: 0, output: 0 }).map_err(|e| format!("{name}: {e}"))?;
+        let name = self.store.add_nam(name, file)?;
+        let mut s = self.lock();
+        let i = s.find(id)?;
+        let capture = Capture { id: s.number(), its: Nam { file: name, on: true, input: 0, output: 0 }, error: String::new() };
+        s.pedals[i].nam.push(capture);
+        self.read_captures(&mut s, i);
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    fn find_nam(s: &State, id: usize, slot: usize) -> Result<(usize, usize), String> {
+        let i = s.find(id)?;
+        let k = s.pedals[i].nam.iter().position(|c| c.id == slot);
+        Ok((i, k.ok_or("Esa captura ya no está.")?))
+    }
+
+    pub fn set_nam(&self, id: usize, slot: usize, on: Option<bool>, input: Option<i32>, output: Option<i32>) -> Result<(), String> {
+        let mut s = self.lock();
+        let (i, k) = Self::find_nam(&s, id, slot)?;
+        let p = &mut s.pedals[i];
+        let its = &mut p.nam[k].its;
+        (its.on, its.input, its.output) = (on.unwrap_or(its.on), input.unwrap_or(its.input), output.unwrap_or(its.output));
+        let _ = self.orders.send(Order::NamSet(p.place, slot, set(its)));
+        self.keep(&mut s);
+        Ok(())
+    }
+
+    /// The capture goes one place towards the guitar.
+    pub fn up_nam(&'static self, id: usize, slot: usize) -> Result<(), String> {
+        let mut s = self.lock();
+        let (i, k) = Self::find_nam(&s, id, slot)?;
+        if k > 0 {
+            s.pedals[i].nam.swap(k, k - 1);
+            self.read_captures(&mut s, i);
+            self.keep(&mut s);
+        }
+        Ok(())
+    }
+
+    pub fn remove_nam(&'static self, id: usize, slot: usize) -> Result<(), String> {
+        let mut s = self.lock();
+        let (i, k) = Self::find_nam(&s, id, slot)?;
+        s.pedals[i].nam.remove(k);
+        self.read_captures(&mut s, i);
+        self.keep(&mut s);
+        Ok(())
     }
 
     /// Switches the pedal number `i` on with its bank, whatever it was doing.
@@ -336,12 +490,12 @@ impl App {
         p.stop = Arc::default();
         (p.turn, p.is) = (turn, Is::Starting);
         p.text.clear();
-        let (bank, at, stop) = (p.bank.clone(), p.at, p.stop.clone());
+        let (bank, at, chain, stop) = (p.bank.clone(), p.at, p.chain, p.stop.clone());
         if p.plays.is_none() {
             s.editors[p.place].1 = version.clone();
         }
         let run = move || {
-            let start = || self.switch_on(&firmware, &version, &bank, at, stop);
+            let start = || self.switch_on(&firmware, &version, &bank, at, chain, stop);
             let on = catch_unwind(AssertUnwindSafe(start));
             let on = on.unwrap_or_else(|_| Err("UltraRig hizo algo que no se esperaba.".into()));
             self.ready(Plays { turn, version, bank }, on);
@@ -360,6 +514,7 @@ impl App {
         version: &str,
         bank: &str,
         [preset, scene]: At,
+        chain: bool,
         stop: Arc<AtomicBool>,
     ) -> Result<On, String> {
         let hold = self.hold(version, bank, &stop)?;
@@ -374,8 +529,13 @@ impl App {
         let mut rig = Rig::power_on(firmware, memory.as_ref().map(|m| &m.bytes[..]), stop)?;
         // (one that isn't there any more: it stays in the first)
         for (what, n) in [("PLOAD", preset), ("SNAP", scene)] {
-            if n > 0 {
-                rig.command(&format!("{what} {n}"))?;
+            // (a chain that goes on asks for the first too, to know whether there is one)
+            if n > 0 || chain && what == "PLOAD" {
+                let said = rig.command(&format!("{what} {n}"))?;
+                // (nothing saved in it: it would keep most of its processor for an amp it has not)
+                if chain && said.contains("ERR PLOAD") && (n == 0 || rig.command("PLOAD 0")?.contains("ERR PLOAD")) {
+                    rig.command("AMPX 0")?;
+                }
             }
         }
         let keeper = Arc::new(Keeper::new(&path, firmware.memory, |said| match said {
@@ -446,6 +606,7 @@ impl App {
                     self.tell(&mut s);
                 }
                 News::Out(_, on) => drop(on),
+                News::Nam(captures) => drop(captures),
                 News::Failed(_, turn, on, why) => {
                     // (some orders end in a restart, and a real pedal comes back by itself too)
                     let again = on.rig.restarted();
@@ -544,7 +705,31 @@ impl App {
             return Err(format!("Este equipo puede con {} a la vez.", self.most));
         }
         let bank = self.some_bank(&mut s)?;
-        let i = self.one_more(&mut s, Left { bank, level: 0, pan: 0, late: 0, at: [0; 2] }).ok_or_else(gone)?;
+        let left = Left { bank, level: 0, pan: 0, late: 0, at: [0; 2], chain: false, nam: vec![] };
+        let i = self.one_more(&mut s, left).ok_or_else(gone)?;
+        self.boot(&mut s, i);
+        self.tune(&s);
+        Ok(s.pedals[i].id)
+    }
+
+    /// One more after the last one, `id`, for its chain to go on in series.
+    pub fn continue_pedal(&'static self, id: usize) -> Result<usize, String> {
+        let mut s = self.lock();
+        s.memory()?;
+        let i = s.find(id)?;
+        if i + 1 != s.pedals.len() {
+            return Err("La cadena sigue ya en la pedalera siguiente.".into());
+        }
+        if s.pedals.len() >= self.most {
+            return Err(format!("Este equipo puede con {} a la vez.", self.most));
+        }
+        if s.pedals[i].place + 1 >= self.most {
+            // (a gap left by one that went: at the next start there is none)
+            return Err("Cierra la app y vuelve a abrirla para poner otra pedalera al final.".into());
+        }
+        let bank = self.its_next_bank(&mut s, i)?;
+        let left = Left { bank, level: 0, pan: 0, late: 0, at: [0; 2], chain: true, nam: vec![] };
+        let i = self.one_more(&mut s, left).ok_or_else(gone)?;
         self.boot(&mut s, i);
         self.tune(&s);
         Ok(s.pedals[i].id)
@@ -557,7 +742,9 @@ impl App {
             return Err("Tiene que quedar una pedalera.".into());
         }
         self.clear(&mut s, i);
-        s.pedals.remove(i);
+        let gone = s.pedals.remove(i);
+        // (its place may be somebody else's next)
+        let _ = self.orders.send(Order::Nam(gone.place, Box::default()));
         if let [p] = &mut s.pedals[..] {
             // (silent because the other one was heard: now nothing would be)
             p.level = if p.level <= *settings::LEVEL.start() { 0 } else { p.level };
@@ -645,7 +832,8 @@ impl App {
 
     /// None of them is on its way.
     pub(super) fn all_on(&self) -> bool {
-        self.lock().pedals.iter().all(|p| p.is != Is::Starting)
+        let s = self.lock();
+        s.loading == 0 && s.pedals.iter().all(|p| p.is != Is::Starting)
     }
 
     /// Where each one is now, to be remembered.

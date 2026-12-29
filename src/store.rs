@@ -2,6 +2,7 @@
 //
 //   datos/alpha15/ultrarig/   the author's files as they come: the program, its licence, the editor
 //   datos/alpha15/bancos/     the banks: what the pedals have saved with that version
+//   datos/nam/                the NAM captures of the app's own slots, for every version
 //   datos/papelera/           what was taken away
 //
 // Each version has banks of its own, so going back to one finds them as they were left.
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 const FILES: &str = "ultrarig";
 const BANKS: &str = "bancos";
 const TRASH: &str = "papelera";
+const NAMS: &str = "nam";
 /// A bank's file.
 const KIND: &str = "banco";
 /// What a version's folder is called while it isn't all there, and while another one with its name
@@ -239,6 +241,45 @@ impl Store {
 
     pub fn give_up(&self, version: &str) {
         let _ = std::fs::remove_dir_all(self.root.join(Self::half(version)));
+    }
+
+    /// A capture's file: the project's own, or else the app's.
+    pub fn nam(&self, file: &str) -> PathBuf {
+        let own = self.root.join(NAMS).join(file);
+        if own.is_file() { own } else { self.app.join(NAMS).join(file) }
+    }
+
+    /// Keeps a capture under its name, or under the next free one. (The one there is, if it is the
+    /// same.) Its name in the folder.
+    pub fn add_nam(&self, file: &str, bytes: &[u8]) -> Result<String, String> {
+        let stem: String = file.strip_suffix(".nam").unwrap_or(file).chars().take(36).collect();
+        let stem = stem.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "-");
+        let stem = name(&stem).unwrap_or("Captura");
+        let folder = self.root.join(NAMS);
+        std::fs::create_dir_all(&folder).map_err(failed("crear la carpeta de capturas"))?;
+        let mut names = std::iter::once(format!("{stem}.nam")).chain((2..).map(|n| format!("{stem} {n}.nam")));
+        // What the name leads to now, which in a project may be the app's: nothing, the very same, or
+        // another one. (One that can't be read isn't written over.)
+        let kept = |n: &String| match std::fs::read(self.nam(n)) {
+            Ok(had) => Some(had == bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some(false),
+        };
+        let free = names.by_ref().take(1000).find(|n| kept(n) != Some(false)).ok_or("No queda un nombre libre para la captura.")?;
+        if kept(&free) != Some(true) {
+            keep::put(&folder.join(&free), &[bytes]).map_err(failed("guardar la captura"))?;
+        }
+        Ok(free)
+    }
+
+    /// Writes a capture under that very name, one that came from a project.
+    pub fn put_nam(&self, file: &str, bytes: &[u8]) -> Result<(), String> {
+        if !crate::settings::nam_file(file) {
+            return Err(format!("«{file}» no es el nombre de una captura."));
+        }
+        let folder = self.root.join(NAMS);
+        std::fs::create_dir_all(&folder).map_err(failed("crear la carpeta de capturas"))?;
+        keep::put(&folder.join(file), &[bytes]).map_err(failed("guardar la captura"))
     }
 
     pub fn banks_folder(&self, version: &str) -> PathBuf {

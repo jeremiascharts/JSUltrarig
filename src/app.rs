@@ -53,8 +53,6 @@ const WINDOW: &str = "ventana";
 const WORKS: usize = 3 * 48_000;
 /// The most the log grows.
 const LOG_MOST: u64 = 64 << 10;
-/// The most pedals at once, however many processors there are.
-const MOST: usize = 8;
 /// The buffer that is asked for the first time.
 const BUFFER: usize = 128;
 /// What was plugged in this long before the card was known to be gone may be the card, back. (That
@@ -119,6 +117,8 @@ struct State {
     installed: Vec<String>,
     banks: Vec<String>,
     pedals: Vec<Pedal>,
+    /// Pedals whose NAM captures are being read.
+    loading: usize,
     /// The banks somebody has.
     held: Vec<Held>,
     /// The last number given to a pedal, to a start of one or to a holder of a bank.
@@ -236,7 +236,8 @@ impl App {
     fn begin(folder: &Path, store: Store, line: Option<Mutex<Option<TcpStream>>>) -> Result<&'static Self, String> {
         // (if something else has the file for a moment, going on without it would write over it)
         let settings = Settings::read(&keep::insist(|| std::fs::read(store.file(SETTINGS))).unwrap_or_default());
-        let most = system::threads().saturating_sub(1).clamp(1, MOST);
+        // (as many as the processor takes: a thread stays for the card and the window)
+        let most = system::threads().saturating_sub(1).max(1);
         let ports: Vec<&'static Port> = (0..most).map(|_| &*Box::leak(Box::new(Port::new()))).collect();
         let (orders, its) = channel();
         let (tell, news) = channel();
@@ -267,6 +268,7 @@ impl App {
                 pedals: Vec::new(),
                 held: Vec::new(),
                 numbers: 0,
+                loading: 0,
                 editors: vec![Default::default(); most],
                 again: 0,
                 news: None,

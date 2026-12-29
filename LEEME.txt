@@ -54,18 +54,35 @@ principio. Su licencia no permite cambiar los topes, así que la app los supera 
   capturas y sus cajas. Haz clic en el nombre del banco, arriba a la izquierda, para crear,
   duplicar, renombrar o importar.
 
-- Varias pedaleras a la vez, hasta 8 según el procesador. Pulsa «Añadir pedalera», arriba o en el
-  aviso que sale al llenar la cadena. Cada una suma 16 bloques, otra captura y su propia memoria.
+- Varias pedaleras a la vez, tantas como hilos tenga el procesador menos una. Pulsa «Añadir
+  pedalera», arriba, o «Seguir en otra» en el aviso que sale al llenar la cadena. Cada una suma 16
+  bloques, otra captura y su propia memoria.
     Serie:     la salida de una entra en la siguiente, en mono. Deja los efectos en estéreo para
                la última, o pon en «Mono» los presets de las anteriores (junto al tempo, en su
                editor).
     Paralelo:  la guitarra entra en todas y se mezclan. En el menú de cada pedalera están su
                nivel, su posición y su retraso.
+  La que sigue una cadena llena («Seguir en otra») recibe la salida de la anterior en mono, y no
+  reserva procesador para un ampli.
   En serie, cada pedalera añade entre 5 y 7 ms de retardo. Si en paralelo una lleva captura y la
   otra no, pon un «Retraso» de 1,3 ms a la que no la lleva: así van juntas y no suenan huecas.
   UltraRig 15 se adelanta 1,3 ms en el primer silencio, pasados unos veinte segundos. Una pedalera
   que nunca calla (mucha ganancia y sin puerta de ruido) no lo hace: dales entonces 1,3 ms más de
   «Retraso» a las otras.
+
+
+TUS CAPTURAS NAM, FUERA DE LA PEDALERA
+
+El botón «NAM» de arriba abre las ranuras de la pedalera que estás viendo. La guitarra pasa por sus
+capturas, de arriba abajo, antes de entrar en la pedalera: varios pedales y amplis seguidos, si el
+procesador puede. Son de la app, no de UltraRig: no cambian con el preset.
+
+- «Cargar un .nam», o arrastra los archivos a ese panel. Valen los .nam A1 y A2 a 48 kHz.
+- De cada una: «Activa», «Entrada», «Salida», «Antes» (que pase antes por ella) y «Quitar».
+- Si la captura dice cuánto suena, sale igual de fuerte que en el plugin oficial de NAM.
+- No hay un número máximo: lo pone tu procesador. Si se oyen cortes, apaga o quita alguna, o añade
+  otra pedalera y ponle las que sobran: cada pedalera usa su propio núcleo.
+- Si el preset de UltraRig ya lleva amplificador, apágalo: si no, suenan los dos seguidos.
 
 
 DENTRO DE TU DAW
@@ -80,7 +97,8 @@ cualquier otro DAW de 64 bits que los use.
    los plugins (en Live, además, tienen que estar activados los VST3 en sus preferencias).
 
 - La primera vez trae los bancos y los ajustes de la app. Desde ahí son del proyecto y se guardan con
-  él: lo que cambies en el DAW no toca los de la app, ni al revés. Guarda el preset en el editor antes
+  él, con las capturas de las ranuras NAM: lo que cambies en el DAW no toca los de la app, ni al
+  revés. Guarda el preset en el editor antes
   de guardar el proyecto: lo que esté sin guardar no va con él.
 - El retardo se lo dice al DAW, que lo descuenta al grabar y al mezclar. Tocando sí se nota: baja el
   búfer del DAW a 128 o a 64. Mejor con el proyecto a 48 kHz, que es a lo que trabaja UltraRig: a
@@ -194,7 +212,7 @@ LA CARPETA
   WebView2Loader.dll     una pieza de Microsoft para mostrar la ventana. Tiene que estar ahí
   plugin                 el de tu DAW, para «Instalar el plugin»
   licencias              la de la app y las de los programas que usa
-  datos                  aparece al instalar UltraRig: tus bancos, tus ajustes y UltraRig
+  datos                  aparece al instalar UltraRig: tus bancos, ajustes, capturas NAM y UltraRig
 
 Para llevarte todo a otro ordenador, copia la carpeta entera. Para una copia de seguridad, basta
 con «datos». Los bancos que quitas van a «datos\papelera», no se borran.

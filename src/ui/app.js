@@ -60,7 +60,7 @@ function note(kind, text, what = "", then = null) {
   if (then) close.before(make("button", { textContent: then[0], onclick: () => { box.remove(); then[1]() } }));
   $("notes").append(box);
   while ($("notes").children.length > 4) $("notes").firstChild.remove();
-  if (kind !== "error") setTimeout(() => box.remove(), 9000);
+  if (kind !== "error" && !then) setTimeout(() => box.remove(), 9000); // (one that asks stays)
 }
 
 /** What was chosen: the button's value, or the text if there is one to write. Null: nothing. */
@@ -240,10 +240,11 @@ function goOn(id, front) {
   const pedals = state.pedals, next = pedals[pedals.findIndex(p => p.id === id) + 1];
   const here = "UltraRig no admite más bloques aquí." + (front ? " Aún cabe uno al principio de la cadena." : "");
   if (state.mode === "parallel" && pedals.length > 1 || !next && pedals.length >= state.most) return void (front && note("info", here));
-  note("info", here + " La cadena puede seguir en otra pedalera, que la recibe en mono.", "",
-    next ? ["Ir a la siguiente", () => frames.has(next.id) && show(next.id)] : ["Añadir pedalera", async () => {
+  note("info", here + " La cadena puede seguir en otra pedalera, en mono y con unos 5 ms más de retardo.", "",
+    next ? ["Ir a la siguiente", () => frames.has(next.id) && show(next.id)] : ["Seguir en otra", async () => {
       if (state.mode === "parallel") await send("mode", { mode: "series" });
-      $("add").onclick();
+      const answer = await send("pedal/continue", { id });
+      if (answer.id) wanted = answer.id;
     }]);
 }
 
@@ -257,6 +258,11 @@ function show(id) {
   for (const tab of $("pedals").children) tab.setAttribute("aria-selected", +tab.dataset.id === id);
   if (other) frames.get(id)?.focus(); // (or its keys don't work)
   renderCover();
+  if (other) {
+    // (once the bar is as it is going to be)
+    requestAnimationFrame(() => $("pedals").querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    renderSlots();
+  }
 }
 
 function renderCover() {
@@ -312,7 +318,8 @@ function renderPedals() {
     const tab = [...tabs.children].find(t => +t.dataset.id === p.id);
     if (tabs.children[i] !== tab) tabs.insertBefore(tab, tabs.children[i]);
     tab.className = "tab " + p.state;
-    tab.querySelector("span").textContent = p.bank;
+    // (where a chain goes on, what tells it apart is that: the bank is in its tip)
+    tab.querySelector("span").textContent = p.chain && i && state.mode === "series" ? "↳ " + (/\((sigue[^)]*)\)$/.exec(p.bank)?.[1] ?? "sigue") : p.bank;
     tab.title = p.text || `Pedalera ${i + 1}, banco «${p.bank}». Otro clic: sus bancos.`;
   });
   if (frames.has(wanted)) { show(wanted); wanted = 0 }
@@ -347,7 +354,7 @@ function letGo(panel) {
 // (the same after a click in the bar that opens nothing: space would press it again. Whoever got
 // there with Tab stays there)
 $("bar").addEventListener("click", e => {
-  if (e.detail && !menuOf && $("sheet").hidden && !$("ask").open) toEditor();
+  if (e.detail && !menuOf && $("sheet").hidden && $("slots-panel").hidden && !$("ask").open) toEditor();
 });
 
 function closeMenu() { menuOf = 0; letGo($("menu")) }
@@ -428,13 +435,94 @@ function freeName(base) {
 
 /* ---- the settings ---- */
 
-function openSheet(open) {
-  if (open) $("sheet").hidden = false; else letGo($("sheet"));
+// (`swap`: the other panel is taking its place, and the focus stays where it is)
+function openSheet(open, swap = false) {
+  if (open) { openSlots(false, true); $("sheet").hidden = false }
+  else if (swap) $("sheet").hidden = true;
+  else letGo($("sheet"));
   $("settings").setAttribute("aria-expanded", open);
   if (!open && state?.first) send("sound", { first: false });
 }
 $("settings").onclick = $("health").onclick = () => openSheet($("sheet").hidden);
 $("sheet-close").onclick = () => openSheet(false);
+
+/* ---- the NAM captures at a pedal's input ---- */
+
+function openSlots(open, swap = false) {
+  if (open) {
+    if (!$("sheet").hidden) openSheet(false, true);
+    if (menuOf) closeMenu();
+    $("slots-panel").hidden = false;
+    renderSlots();
+  }
+  else if (swap) $("slots-panel").hidden = true;
+  else if (!$("slots-panel").hidden) letGo($("slots-panel"));
+  $("nam").setAttribute("aria-expanded", open);
+}
+$("nam").onclick = e => {
+  openSlots($("slots-panel").hidden);
+  if (!e.detail && !$("slots-panel").hidden) $("slots-close").focus(); // (by its key: into it)
+};
+$("slots-close").onclick = () => openSlots(false);
+// (the pedals that don't fit in the bar: a mouse's wheel moves along them)
+$("pedals").addEventListener("wheel", e => { if (!e.deltaX) $("pedals").scrollLeft += e.deltaY }, { passive: true });
+/** Captures for the pedal in sight. */
+async function addSlots(files) {
+  const to = "nam/load?pedal=" + front;
+  // (one that isn't a capture doesn't take the others with it)
+  for (const f of files) {
+    if (f.size > 16 << 20) note("error", `${f.name} es demasiado grande para ser una captura.`);
+    else await upload([f], to);
+  }
+}
+$("slot-add").onclick = () => pick(".nam", true, addSlots);
+
+function slot(pedal, s, first) {
+  const its = (what, more = {}) => send("nam/" + what, { pedal: pedal.id, slot: s.id, ...more });
+  const fader = (name, field) => {
+    const out = make("output");
+    const range = make("input", { type: "range", name: field, min: -20, max: 20, step: 1, data: { "aria-label": `${name} de ${s.name}` } });
+    range.oninput = () => {
+      out.textContent = decibels(+range.value);
+      range.setAttribute("aria-valuetext", out.textContent);
+      its("set", { [field]: +range.value });
+    };
+    return make("label", {}, name, range, out);
+  };
+  const on = make("button", { onclick: () => its("set", { on: on.getAttribute("aria-checked") !== "true" }), data: { role: "switch", "data-what": "on", "aria-label": `Usar ${s.name}` } });
+  const up = make("button", { className: "quiet", textContent: "Antes", disabled: first, onclick: () => its("up"), data: { "data-what": "up", "aria-label": `Antes: ${s.name}` } });
+  up.title = "Que la guitarra pase antes por esta";
+  const quit = make("button", { className: "quiet", textContent: "Quitar", onclick: () => its("remove"), data: { "data-what": "remove", "aria-label": `Quitar ${s.name}` } });
+  return make("li", { data: { "data-id": s.id } }, make("div", { className: "head" }, make("strong", { textContent: s.name, title: s.name }), on),
+    fader("Entrada", "in"), fader("Salida", "out"),
+    ...s.error ? [make("p", { className: "small wrong", textContent: s.error })] : [],
+    make("div", { className: "row" }, up, quit));
+}
+
+function renderSlots() {
+  const pedal = state.pedals.find(p => p.id === front), slots = pedal?.nam || [];
+  $("nam").textContent = slots.length ? `NAM ${slots.length}` : "NAM";
+  // (the list is made anew when it changes: the focus goes back to where it was)
+  const held = document.activeElement?.closest("#slots li"), what = document.activeElement?.dataset.what;
+  refill($("slots"), [front, slots.map(s => [s.id, s.name, s.error])], () => slots.map((s, i) => slot(pedal, s, !i)));
+  // (what changes under a hand is set, without making it again)
+  for (const li of $("slots").children) {
+    const s = slots.find(s => s.id === +li.dataset.id);
+    const on = li.querySelector(".head button");
+    on.setAttribute("aria-checked", s.on);
+    on.textContent = s.on ? "Activa" : "Apagada";
+    for (const range of li.querySelectorAll("input")) if (document.activeElement !== range) {
+      range.value = s[range.name];
+      range.nextElementSibling.textContent = decibels(s[range.name]);
+      range.setAttribute("aria-valuetext", decibels(s[range.name]));
+    }
+  }
+  if (held && !held.isConnected) {
+    const again = $("slots").querySelector(`[data-id="${held.dataset.id}"]`);
+    (again?.querySelector(`[data-what="${what}"]:not(:disabled)`) || again?.querySelector("button") || $("slot-add")).focus();
+  }
+  $("slots-load").textContent = state.sound.state === "on" ? `Procesador: ${number(100 * state.sound.load)} %. Cuántas caben lo pone él.` : "";
+}
 
 /** A list's options (it may be open), and which one it is. */
 function fill(select, options, value) {
@@ -683,6 +771,7 @@ function render() {
     renderNews();
     renderHealth();
     renderSheet();
+    renderSlots();
     gain.follow(state.sound.gain);
     volume.follow(state.sound.volume);
     if (menuOf && !$("menu").contains(document.activeElement)) renderMenu();
@@ -762,7 +851,7 @@ addEventListener("pointerdown", e => {
 const taken = () => menuOf && document.activeElement?.tagName === "IFRAME";
 addEventListener("blur", () => { if (taken()) setTimeout(() => { if (taken()) focusMenu() }, 150) });
 addEventListener("keydown", e => {
-  if (e.key === "Escape") { if (menuOf) closeMenu(); else if (!$("ask").open) openSheet(false) }
+  if (e.key === "Escape") { if (menuOf) closeMenu(); else if (!$("ask").open) { openSheet(false); openSlots(false) } }
 });
 let over = 0;
 addEventListener("dragover", e => {
@@ -775,5 +864,8 @@ addEventListener("dragover", e => {
 addEventListener("drop", e => {
   e.preventDefault();
   $("drop").hidden = true;
-  if (e.dataTransfer.files.length) install([...e.dataTransfer.files]);
+  const files = [...e.dataTransfer.files], captures = files.filter(f => /\.nam$/i.test(f.name));
+  if (captures.length && !front) note("error", "Instala primero UltraRig.");
+  else if (captures.length) { openSlots(true); addSlots(captures) }
+  else if (files.length) install(files);
 });

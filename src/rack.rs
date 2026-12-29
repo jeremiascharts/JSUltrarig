@@ -5,6 +5,7 @@
 // computer has processors.
 use crate::{
     live::{self, BLOCK, LINK},
+    nam,
     port::{Device, Port},
     system,
 };
@@ -51,6 +52,10 @@ pub enum Order<P> {
     Late(usize, usize),
     /// Side by side (true), or one after another.
     Side(bool),
+    /// The NAM captures at a place's input, instead of those it has.
+    Nam(usize, Box<nam::Chain>),
+    /// What one of them does: the place, its number and the rest.
+    NamSet(usize, usize, nam::Set),
 }
 
 /// (The first number is the place. Only the tests look at it.)
@@ -62,6 +67,8 @@ pub enum News<P> {
     Out(usize, Box<P>),
     /// The same, because of itself.
     Failed(usize, usize, Box<P>, String),
+    /// NAM captures that are out of their place.
+    Nam(Box<nam::Chain>),
 }
 
 struct Cell<P> {
@@ -70,6 +77,10 @@ struct Cell<P> {
     input: [i32; 2 * BLOCK],
     out: Vec<i32>,
     error: Option<String>,
+    /// The NAM captures the input goes through, and how much of it is let through, now and from the
+    /// next block on. (The fade goes after them: a capture of a loud amp would undo it.)
+    nam: Box<nam::Chain>,
+    taken: [Gains; 2],
 }
 
 struct Place<P> {
@@ -127,9 +138,14 @@ impl<P: Player> Place<P> {
     /// A block of its pedal, on whichever thread.
     fn play(&self) {
         let mut cell = lock(&self.cell);
-        let Cell { pedal, input, out, error, .. } = &mut *cell;
+        let Cell { pedal, input, out, error, nam, taken, .. } = &mut *cell;
         out.clear();
         if let Some(p) = pedal {
+            // (one that goes wrong is left out: the pedal goes on without them)
+            if catch_unwind(AssertUnwindSafe(|| nam.run(input))).is_err() {
+                nam.off();
+            }
+            scale(input, *taken);
             // (all it does: the engine would wait for ever for a thread that is gone)
             let done = catch_unwind(AssertUnwindSafe(|| {
                 self.port.exchange(&mut **p);
@@ -227,6 +243,8 @@ impl<P: Player> Rack<P> {
                         input: [0; 2 * BLOCK],
                         out: Vec::with_capacity(8 * BLOCK),
                         error: None,
+                        nam: Box::default(),
+                        taken: [[0.; 2]; 2],
                     }),
                     port,
                     asked: AtomicUsize::new(0),
@@ -257,7 +275,7 @@ impl<P: Player> Rack<P> {
             news,
             on: Vec::with_capacity(n),
             side: false,
-            next: VecDeque::with_capacity(16),
+            next: VecDeque::with_capacity(8 * n + 8), // (more than all of them can be asked at once)
             heard: 0,
             quiet: 0,
             taken: 0,
@@ -324,6 +342,11 @@ impl<P: Player> Rack<P> {
             Order::Side(side) => self.side = side,
             Order::Gains(i, g) => self.gains[i][1] = g,
             Order::Late(i, by) => self.later[i].by[1] = by.min(LATEST),
+            Order::Nam(i, nam) => {
+                let old = std::mem::replace(&mut lock(&self.places[i].cell).nam, nam);
+                self.tell(News::Nam(old));
+            }
+            Order::NamSet(i, id, set) => lock(&self.places[i].cell).nam.set(id, set),
         }
         self.gave.iter_mut().for_each(|g| g.fill(0));
         self.later.iter_mut().for_each(Later::forget);
@@ -403,6 +426,8 @@ impl<P: Player> live::Pedal for Rack<P> {
             match order {
                 Order::Gains(i, g) => self.gains[i][1] = g,
                 Order::Late(i, by) => self.later[i].by[1] = by.min(LATEST),
+                // (behind the captures it is for, if they are waiting)
+                Order::NamSet(i, id, set) if self.next.is_empty() => lock(&self.places[i].cell).nam.set(id, set),
                 other => self.next.push_back(other),
             }
         }
@@ -427,7 +452,7 @@ impl<P: Player> live::Pedal for Rack<P> {
                 // (a pedal hears only the left side: it gets both in it)
                 cell.input.chunks_exact_mut(2).for_each(|f| f.fill((f[0] + f[1]) / 2));
             }
-            scale(&mut cell.input, taken);
+            cell.taken = taken;
         }
         self.play();
         out.resize(2 * BLOCK, 0);
@@ -577,6 +602,7 @@ mod tests {
                 News::Plays(i, turn) => format!("suena {i} {turn}"),
                 News::Out(i, p) => format!("fuera {i} x{}", p.gain),
                 News::Failed(i, turn, p, why) => format!("falla {i} {turn} x{}: {why}", p.gain),
+                News::Nam(_) => "capturas".into(),
             };
             self.news.try_iter().map(name).collect()
         }
@@ -639,6 +665,27 @@ mod tests {
         b.run(SETTLE);
         b.last_is(3, 28, 28);
         assert_eq!(b.rack.end().len(), 2);
+    }
+
+    #[test]
+    fn a_capture_at_a_place_is_in_the_way_of_what_goes_in() {
+        let mut b = Bench::new(2);
+        b.put(0, amp(5));
+        // (one that gives back nothing of what it is given)
+        let mute = br#"{"version":"0.5.4","architecture":"Linear","config":{"receptive_field":1,"bias":false},"weights":[0.0]}"#;
+        let set = |on| nam::Set { on, input: 0, output: 0 };
+        let chain = nam::Chain(vec![nam::Slot::load(7, mute, set(true)).unwrap()]);
+        b.orders.send(Order::Nam(0, Box::new(chain))).unwrap();
+        b.run(SETTLE);
+        b.last_is(1, 0, 0);
+        b.orders.send(Order::NamSet(0, 7, set(false))).unwrap();
+        b.run(SETTLE);
+        b.last_is(1, 5, 15);
+        b.names();
+        // the ones that were there come back, to be let go of
+        b.orders.send(Order::Nam(0, Box::default())).unwrap();
+        b.run(SETTLE);
+        assert_eq!(b.names(), ["capturas"]);
     }
 
     #[test]
