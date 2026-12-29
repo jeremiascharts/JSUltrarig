@@ -11,9 +11,29 @@ const LOUD: f32 = -18.;
 /// What is left of a sample one later, of what stands still (the official plugin takes it out of a
 /// capture's output, below 5 Hz).
 const DC: f32 = 1. - std::f32::consts::TAU * 5. / 48_000.;
+/// The gate hears the level of what goes in, that falls by this from one sample to the next (10 ms). It stays
+/// open this many samples once the level has fallen, and takes these to open and to close.
+const FALLS: f32 = 0.998;
+const HOLD: u32 = 2400;
+const OPENS: f32 = 48.;
+const CLOSES: f32 = 4800.;
+
+/// The noise gate of the captures: whether it works, and under which level the guitar counts as not played, in
+/// dB of full scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gate {
+    pub on: bool,
+    pub db: i32,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self { on: false, db: -60 }
+    }
+}
 
 /// What a slot does: whether it plays, and how loud what goes into it and what comes out, in dB.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Set {
     pub on: bool,
     pub input: i32,
@@ -92,13 +112,53 @@ impl Slot {
     }
 }
 
-/// The slots at a pedal's input, in order.
+/// The gate as it plays.
 #[derive(Default)]
-pub struct Chain(pub Vec<Slot>);
+struct Gating {
+    set: Gate,
+    /// The level of what goes in, the samples it stays open, and how shut it is (0: open).
+    level: f32,
+    held: u32,
+    shut: f32,
+}
+
+impl Gating {
+    /// How much of what the captures give is to be heard, sample by sample, for what goes into them. None: all
+    /// of it, to the last bit.
+    fn hear(&mut self, sound: &[f32; BLOCK]) -> Option<[f32; BLOCK]> {
+        if !self.set.on && self.shut == 0. {
+            return None;
+        }
+        // (it opens above the level, and only what is 6 dB under it counts down: no chattering between)
+        let level = 10f32.powf(self.set.db as f32 / 20.);
+        Some(sound.map(|v| {
+            self.level = v.abs().max(self.level * FALLS);
+            if self.level < 1e-9 {
+                self.level = 0.; // (no numbers too small for the processor to be quick with)
+            }
+            if self.level >= level {
+                self.held = HOLD;
+            } else if self.level < level / 2. {
+                self.held = self.held.saturating_sub(1);
+            }
+            let step = if !self.set.on || self.held > 0 { -1. / OPENS } else { 1. / CLOSES };
+            self.shut = (self.shut + step).clamp(0., 1.);
+            1. - self.shut
+        }))
+    }
+}
+
+/// The slots at a pedal's input, in order, and their gate.
+#[derive(Default)]
+pub struct Chain(pub Vec<Slot>, Gating);
 
 impl Chain {
     pub fn set(&mut self, id: usize, set: Set) {
         self.0.iter_mut().filter(|s| s.id == id).for_each(|s| s.set(set));
+    }
+
+    pub fn gate(&mut self, set: Gate) {
+        self.1.set = set;
     }
 
     /// None of them plays any more.
@@ -111,13 +171,19 @@ impl Chain {
     /// `BLOCK` frames of 24 bits, both sides the same (the pedals hear only one).
     pub fn run(&mut self, block: &mut [i32]) {
         if self.0.iter().all(Slot::silent) {
+            // (the gate is theirs: open for when one of them plays again)
+            (self.1.level, self.1.held, self.1.shut) = (0., 0, 0.);
             return; // (to the last bit as it came)
         }
         let mut sound = [0.; BLOCK];
         for (v, f) in sound.iter_mut().zip(block.chunks_exact(2)) {
             *v = f[0] as f32 / FULL;
         }
+        let heard = self.1.hear(&sound);
         self.0.iter_mut().for_each(|s| s.run(&mut sound));
+        if let Some(heard) = heard {
+            sound.iter_mut().zip(heard).for_each(|(v, by)| *v *= by);
+        }
         for (f, v) in block.chunks_exact_mut(2).zip(sound) {
             // (not a number: silence)
             f.fill((v * FULL).clamp(-FULL, FULL - 1.) as i32);
@@ -153,7 +219,7 @@ mod tests {
         };
         // none, or one that is off: not a bit is touched
         assert_eq!(run(&mut Chain::default()), given);
-        let mut chain = Chain(vec![slot(1, -18., set(false, 6, 6))]);
+        let mut chain = Chain(vec![slot(1, -18., set(false, 6, 6))], Gating::default());
         assert_eq!(run(&mut chain), given);
         // on, what it is made of: and both sides get the left one
         let near = |out: &[i32], by: f32| {
@@ -164,10 +230,49 @@ mod tests {
             assert!(near(&run(&mut chain), by), "{s:?}");
         }
         // as loud as it says the official plugin would make it, one after another
-        let mut chain = Chain(vec![slot(1, -12., set(true, 0, 0)), slot(2, -12., set(true, 0, 0))]);
+        let mut chain = Chain(vec![slot(1, -12., set(true, 0, 0)), slot(2, -12., set(true, 0, 0))], Gating::default());
         assert!(near(&run(&mut chain), 0.251));
         // what can't be played says so
         assert!(Slot::load(1, same(44_100, -18.).as_bytes(), set(true, 0, 0)).is_err_and(|e| e.contains("44100")));
         assert!(Slot::load(1, b"{}", set(true, 0, 0)).is_err());
+    }
+
+    #[test]
+    fn the_gate_shuts_the_captures_while_nothing_is_played() {
+        let chain = |on| {
+            let slot = Slot::load(1, same(48_000, -18.).as_bytes(), Set { on, input: 0, output: 0 }).unwrap();
+            Chain(vec![slot], Gating::default())
+        };
+        // 50 blocks played (-18 dBFS), 250 of hum (-72 dBFS), and played again
+        let given: Vec<i32> = (0..400 * BLOCK)
+            .flat_map(|n| {
+                let by = if (50 * BLOCK..300 * BLOCK).contains(&n) { 2_000. } else { 1e6 };
+                [((n as f32 * 0.1).sin() * by) as i32; 2]
+            })
+            .collect();
+        let play = |chain: &mut Chain| {
+            let mut all = given.clone();
+            all.chunks_exact_mut(2 * BLOCK).for_each(|block| chain.run(block));
+            all
+        };
+        let free = play(&mut chain(true));
+        let mut gated = chain(true);
+        gated.gate(Gate { on: false, db: -60 });
+        assert!(play(&mut gated) == free, "apagada, ni un bit");
+        let mut gated = chain(true);
+        gated.gate(Gate { on: true, db: -60 });
+        let shut = play(&mut gated);
+        let block = |k: usize| 2 * BLOCK * k..2 * BLOCK * (k + 1);
+        // open while it is played, shut a while after (for its hold and its 100 ms), and open again within 2 ms
+        assert!(shut[block(49)] == free[block(49)] && shut[block(80)] == free[block(80)]);
+        assert!(shut[2 * BLOCK * 260..2 * BLOCK * 300].iter().all(|v| *v == 0));
+        assert!(shut[block(302)] == free[block(302)], "se abre");
+        // with no step that isn't in what is given
+        let step = |all: &[i32]| all.windows(3).step_by(2).map(|w| (w[2] - w[0]).abs()).max().unwrap();
+        assert!(step(&shut) < step(&given) * 5 / 4, "{} {}", step(&shut), step(&given));
+        // none of them playing: the gate isn't there, shut as it may be
+        let mut off = chain(false);
+        off.gate(Gate { on: true, db: -20 });
+        assert!(play(&mut off) == given);
     }
 }

@@ -164,15 +164,19 @@ input[type=checkbox] { accent-color: var(--signal); width: 16px; height: 16px; m
 #slots:empty { display: none }
 #slots li { position: relative; display: grid; gap: 8px; border: 1px solid var(--line2); border-radius: 2px; padding: 10px 12px }
 #slots li + li::before { content: ""; position: absolute; left: 20px; top: -15px; height: 14px; width: 2px; background: var(--signal) }
-#slots .head { display: flex; align-items: center; gap: 10px }
-#slots strong { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#slots [role=switch] { padding: 3px 10px; color: var(--soft); background: none; border-color: var(--line2) }
-#slots [aria-checked=true] { background: var(--signal); border-color: var(--signal); color: var(--ink); font-weight: 600 }
-#slots li:has([aria-checked=false]) :is(strong, label) { opacity: .55 }
-#slots label { grid-template-columns: 58px 1fr 52px; align-items: center }
-#slots input[type=range] { accent-color: var(--signal); width: 100% }
-#slots output { text-align: right; color: var(--text); font-variant-numeric: tabular-nums }
+#slots .head, #gate .head { display: flex; align-items: center; gap: 10px }
+#slots select { flex: 1; font-weight: 600; padding: 3px 6px }
+#gate strong { flex: 1; font-weight: 600 }
+:is(#slots, #gate) [role=switch] { padding: 3px 10px; color: var(--soft); background: none; border-color: var(--line2) }
+:is(#slots, #gate) [aria-checked=true] { background: var(--signal); border-color: var(--signal); color: var(--ink); font-weight: 600 }
+#slots li:has([aria-checked=false]) :is(select, label) { opacity: .55 }
+:is(#slots, #gate) label { grid-template-columns: 58px 1fr 52px; align-items: center }
+:is(#slots, #gate) input[type=range] { accent-color: var(--signal); width: 100% }
+:is(#slots, #gate) output { text-align: right; color: var(--text); font-variant-numeric: tabular-nums }
+#follow-block, #gate { display: grid; gap: 6px }
+#gate { border-top: 1px solid var(--line); padding-top: 12px }
 #slots .row { justify-content: flex-end }
+#slots .try { justify-content: flex-start }
 #slots .row button { padding: 3px 8px }
 #slots .wrong { padding-left: 10px; border-left: 3px solid var(--red); user-select: text; -webkit-user-select: text }
 
