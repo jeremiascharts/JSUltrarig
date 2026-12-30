@@ -431,8 +431,8 @@ struct Sound {
     owed: usize,
     /// It has been waited for, and it didn't come.
     waited: bool,
-    /// A block of the DAW's took longer than it lasts, and the program doesn't know yet.
-    late: bool,
+    /// The parameters that the program has been told and hasn't answered yet, a bit each.
+    sent: u16,
     rate: usize,
     rates: Option<(Rate, [Rate; 2])>,
     /// At the pedals' rate, what is asked for and what comes; and at the project's, what hasn't gone yet.
@@ -452,8 +452,8 @@ impl Sound {
         }
     }
 
-    /// A block more in `made`, of as many frames as `input` at least. Whether the program's came.
-    fn turn(&mut self, input: impl Iterator<Item = f32>, most: usize, offline: bool, params: &[AtomicU32; 10]) -> bool {
+    /// A block more in `made`, of as many frames as `input` at least.
+    fn turn(&mut self, input: impl Iterator<Item = f32>, most: usize, offline: bool, params: &[AtomicU32; 10]) {
         self.asked.clear();
         let most = match &mut self.rates {
             None => {
@@ -467,14 +467,20 @@ impl Sound {
         };
         let n = self.asked.len();
         if n == 0 {
-            return true;
+            return;
         }
         let came = self.exchange(most, offline, params);
         if came.is_err() {
             self.line = None;
+            // (what it didn't answer is for the next one: a program that has gone takes what is written to it
+            // and says nothing)
+            for (id, it) in params.iter().enumerate() {
+                if self.sent & 1 << id != 0 {
+                    it.fetch_or(NEW, Relaxed);
+                }
+            }
         }
-        let came = came.unwrap_or(false);
-        if !came {
+        if !came.unwrap_or(false) {
             self.bytes.clear();
             self.bytes.resize(8 * n, 0);
         }
@@ -485,7 +491,6 @@ impl Sound {
                 Some((_, back)) => back[side].turn(its, &mut self.made[side]),
             }
         }
-        came
     }
 
     /// What is `asked` for goes, after the parameters that are new, and its sound comes in `bytes`. False: not
@@ -502,6 +507,7 @@ impl Sound {
             let n = self.owed.min(waste.len());
             self.owed -= read(line, &mut waste[..n])?;
         }
+        self.sent = 0;
         let n = self.asked.len();
         // (which parameter and its value, a word each)
         let (mut words, mut count) = ([0; 10], 0);
@@ -510,27 +516,24 @@ impl Sound {
             if was & NEW != 0 {
                 words[count] = (id as u32) << 8 | (was & !NEW);
                 count += 1;
+                self.sent |= 1 << id;
             }
         }
-        // (the third word: whether it is for a file, that the program may say where the parameters are, whether
-        // a block took too long, and how many words come)
-        let flags = u32::from(offline) | 2 | u32::from(std::mem::take(&mut self.late)) << 2 | (count as u32) << 8;
+        // (the third word: whether it is for a file, that the program may say where the parameters are, and how
+        // many words come)
+        let flags = u32::from(offline) | 2 | (count as u32) << 8;
         self.bytes.clear();
         self.bytes.extend([n as u32, most as u32, flags].iter().flat_map(|v| v.to_le_bytes()));
         self.bytes.extend(words[..count].iter().flat_map(|v| v.to_le_bytes()));
         self.bytes.extend(self.asked.iter().flat_map(|v| v.to_le_bytes()));
-        // (with no answer they didn't go: a program that has gone takes what is written to it, and says nothing)
-        let again = |_: &std::io::Error| {
-            words[..count].iter().for_each(|w| _ = params[(w >> 8) as usize].fetch_or(NEW, Relaxed));
-        };
-        line.write_all(&self.bytes).inspect_err(again)?;
+        line.write_all(&self.bytes)?;
         self.owed = 8 * n;
         self.bytes.resize(8 * n, 0);
         while self.owed > 0 {
             if !poll::ready(line, left()) {
                 return Ok(false);
             }
-            self.owed -= read(line, &mut self.bytes[8 * n - self.owed..]).inspect_err(again)?;
+            self.owed -= read(line, &mut self.bytes[8 * n - self.owed..])?;
         }
         Ok(true)
     }
@@ -580,9 +583,6 @@ pub unsafe extern "C" fn engine_process(
     let sound = &mut *sound;
     sound.at(whole(rate));
     let since = Instant::now();
-    // (a block that takes longer than it lasts is told to the program; not the first of a line, which has its start)
-    let judged = !offline && n > 0 && sound.line.is_some();
-    let mut all = true;
     while sound.line.is_none() {
         sound.line = e.shared.line.try_lock().ok().and_then(|mut l| l.take());
         if sound.line.is_some() {
@@ -603,7 +603,7 @@ pub unsafe extern "C" fn engine_process(
             1 => of(0, i),
             _ => (of(0, i) + of(1, i)) / 2.,
         });
-        all &= sound.turn(guitar, most, offline, &e.shared.params);
+        sound.turn(guitar, most, offline, &e.shared.params);
         for i in 0..m {
             let [l, r] = [0, 1].map(|side| sound.made[side][i]);
             match outs {
@@ -614,9 +614,6 @@ pub unsafe extern "C" fn engine_process(
         }
         sound.made.iter_mut().for_each(|made| drop(made.drain(..m)));
     }
-    // (what didn't all come is heard already, and the program counts it)
-    // shortcut: what the DAW's other tracks take of the block isn't seen
-    sound.late |= judged && all && since.elapsed().as_secs_f64() * rate > n as f64;
 }
 
 #[no_mangle]
@@ -674,9 +671,9 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
-    /// Says each block again, 0.5 louder on the right: `late` (given its number and its third word), after a
-    /// while. `heard`: the words that came with one.
-    fn echo(line: &mut TcpStream, mut late: impl FnMut(usize, u32) -> Duration, heard: &mut Vec<u32>) -> Result<()> {
+    /// Says each block again, 0.5 louder on the right: `late`, after a while. `heard`: the words that came with
+    /// one.
+    fn echo(line: &mut TcpStream, late: impl Fn(usize) -> Duration, heard: &mut Vec<u32>) -> Result<()> {
         for k in 0.. {
             let mut head = [0; 12];
             line.read_exact(&mut head)?;
@@ -690,7 +687,7 @@ mod tests {
             line.read_exact(&mut block)?;
             let right = block.chunks_exact(4).flat_map(|b| (f32::from_le_bytes(b.try_into().unwrap()) + 0.5).to_le_bytes());
             let all: Vec<u8> = block.iter().copied().chain(right).collect();
-            sleep(late(k, u32::from_le_bytes(head[8..].try_into().unwrap())));
+            sleep(late(k));
             line.write_all(&all)?;
         }
         Ok(())
@@ -709,7 +706,7 @@ mod tests {
         let there = TcpListener::bind("127.0.0.1:0").unwrap();
         let line = TcpStream::connect(there.local_addr().unwrap()).unwrap();
         let program = std::thread::spawn(move || {
-            let slow = |k, _| if k == 5 { LATE + LATE / 4 } else { Duration::ZERO };
+            let slow = |k| if k == 5 { LATE + LATE / 4 } else { Duration::ZERO };
             echo(&mut there.accept().unwrap().0, slow, &mut Vec::new())
         });
         let e = Engine::new();
@@ -740,35 +737,7 @@ mod tests {
         assert!(program.join().unwrap().is_err());
     }
 
-    /// The DAW waits for its whole block: the program is told when all its pieces took longer than it lasts.
-    #[test]
-    fn a_block_that_takes_longer_than_it_lasts_is_told_to_the_program() {
-        let there = TcpListener::bind("127.0.0.1:0").unwrap();
-        let line = TcpStream::connect(there.local_addr().unwrap()).unwrap();
-        let program = std::thread::spawn(move || {
-            let mut told = Vec::new();
-            // (blocks of 1024 go in four pieces: slow all those of the first two, and one of the third)
-            let slow = |k, third: u32| {
-                told.extend((third & 4 != 0).then_some(k));
-                Duration::from_millis(if k < 9 { 6 } else { 0 })
-            };
-            let _ = echo(&mut there.accept().unwrap().0, slow, &mut Vec::new());
-            told
-        });
-        let e = Engine::new();
-        *lock(&e.shared.line) = Some(line);
-        for _ in 0..5 {
-            let mut block = [0f32; 1024];
-            let to = [block.as_mut_ptr()];
-            // SAFETY: as many as it says, in the same place as what comes.
-            unsafe { engine_process(&e, 48_000., 1024, 0, to.as_ptr().cast(), 1, to.as_ptr(), 1, 1024) };
-        }
-        drop(e);
-        // (the first of a line isn't judged)
-        assert_eq!(program.join().unwrap(), [8]);
-    }
-
-    /// What was written to a program that had gone waits for the next one.
+    /// What was written to a program that didn't answer, and then went, waits for the next one.
     #[test]
     fn what_a_program_did_not_answer_goes_to_the_next_one() {
         let there = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -782,15 +751,19 @@ mod tests {
         };
         *lock(&e.shared.line) = Some(line());
         let gone = there.accept().unwrap().0;
-        let gone = std::thread::spawn(move || (&gone).read_exact(&mut [0; 12]).unwrap());
+        let gone = std::thread::spawn(move || {
+            (&gone).read_exact(&mut [0; 12]).unwrap();
+            sleep(LATE + LATE / 4);
+        });
         e.shared.ask(2, 1);
-        play();
+        play(); // (too late for this block)
         gone.join().unwrap();
+        play(); // (it has gone)
         *lock(&e.shared.line) = Some(line());
         let mut next = there.accept().unwrap().0;
         let next = std::thread::spawn(move || {
             let mut heard = Vec::new();
-            let _ = echo(&mut next, |_, _| Duration::ZERO, &mut heard);
+            let _ = echo(&mut next, |_| Duration::ZERO, &mut heard);
             heard
         });
         play();
@@ -804,7 +777,7 @@ mod tests {
         let line = TcpStream::connect(there.local_addr().unwrap()).unwrap();
         let program = std::thread::spawn(move || {
             let mut heard = Vec::new();
-            let _ = echo(&mut there.accept().unwrap().0, |_, _| Duration::ZERO, &mut heard);
+            let _ = echo(&mut there.accept().unwrap().0, |_| Duration::ZERO, &mut heard);
             heard
         });
         let e = Engine::new();

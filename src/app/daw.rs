@@ -97,13 +97,13 @@ fn begin(mine: &Path) -> Result<(&'static App, String), String> {
 }
 
 /// The head of a block: its frames, the most that they are going to be, whether it is for a file, whether the
-/// plugin wants to be told where the parameters are, whether a block of the DAW's took longer than it lasts,
-/// and how many words with new ones come before its samples. None: it isn't one of these.
-fn head(bytes: [u8; 12]) -> Option<(usize, usize, usize, bool, bool, usize)> {
+/// plugin wants to be told where the parameters are, and how many words with new ones come before its samples.
+/// None: it isn't one of these.
+fn head(bytes: [u8; 12]) -> Option<(usize, usize, usize, bool, usize)> {
     let [n, most, flags] = [0, 4, 8].map(|i| u32::from_le_bytes([0, 1, 2, 3].map(|k| bytes[i + k])) as usize);
-    let (file, tells, late, words) = (flags & 1, flags & 2 != 0, flags & 4 != 0, flags >> 8);
-    (n <= most && most <= live::MOST && flags & 0xf8 == 0 && words <= MOST_OF.len())
-        .then_some((n, most, file, tells, late, words))
+    let (file, tells, words) = (flags & 1, flags & 2 != 0, flags >> 8);
+    (n <= most && most <= live::MOST && flags & 0xfc == 0 && words <= MOST_OF.len())
+        .then_some((n, most, file, tells, words))
 }
 
 /// What those words ask: the preset and the scene to go to (below 0: as they are), and what each capture's
@@ -302,7 +302,7 @@ impl App {
             let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
             let mut first = [0; 12];
             line.read_exact(&mut first)?;
-            let (n, most, file, tells, late, words) = head(first).ok_or_else(bad)?;
+            let (n, most, file, tells, words) = head(first).ok_or_else(bad)?;
             page.resize(4 * words, 0);
             line.read_exact(&mut page)?;
             let (go, switched) = asked(&page).ok_or_else(bad)?;
@@ -321,12 +321,9 @@ impl App {
                 if file == 1 {
                     self.wait_for_pedals();
                 }
-                LINK.open_waiting();
+                LINK.open_waiting(if file == 1 { 0 } else { most });
                 open = Some((most, file));
                 Owner::tell(self, Now::On(Has { buffer: most, ..Has::default() }));
-            }
-            if late {
-                LINK.missed();
             }
             let mut out = vec![0; 8 * n];
             let (l, r) = out.split_at_mut(4 * n);
@@ -414,10 +411,9 @@ mod tests {
         let of = |n: u32, most: u32, flags: u32| {
             head([n, most, flags].map(u32::to_le_bytes).concat().try_into().unwrap())
         };
-        assert_eq!(of(64, 128, 1), Some((64, 128, 1, false, false, 0)), "as 1.6 asks");
-        assert_eq!(of(64, 64, 2 | 3 << 8), Some((64, 64, 0, true, false, 3)));
-        assert_eq!(of(64, 64, 4), Some((64, 64, 0, false, true, 0)));
-        for (n, most, flags) in [(65, 64, 0), (1, 1 << 30, 0), (1, 1, 8), (1, 1, 11 << 8)] {
+        assert_eq!(of(64, 128, 1), Some((64, 128, 1, false, 0)), "as 1.6 asks");
+        assert_eq!(of(64, 64, 2 | 3 << 8), Some((64, 64, 0, true, 3)));
+        for (n, most, flags) in [(65, 64, 0), (1, 1 << 30, 0), (1, 1, 4), (1, 1, 11 << 8)] {
             assert_eq!(of(n, most, flags), None, "{n} {most} {flags}");
         }
         let words = |all: &[(u32, u32)]| {
