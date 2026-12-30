@@ -748,7 +748,7 @@ pub mod tests {
         LINK.set_volume(0.);
         let mut early = Early(on(true), 0);
         let engine = std::thread::spawn(move || LINK.play(&mut early));
-        LINK.open_waiting(0);
+        LINK.open_waiting();
         let (mut got, mut sizes) = (Vec::new(), [1, 64, 7, 256, 255, 100, 3, 128].into_iter().cycle());
         while got.len() < pedal.len() {
             let n = sizes.next().unwrap().min((pedal.len() - got.len()) / 2);

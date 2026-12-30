@@ -274,11 +274,18 @@ impl Link {
     /// The same for a project of a DAW, that has time for what it asks: this thread has each block computed
     /// before it takes what comes out (`answer`). The sound is all there from its first frame, and no later
     /// than the pedals', whatever the blocks are: they give it here a `BLOCK` early (`Rig::early`), and that
-    /// much is queued, so what is short of a whole block in what comes in is never missed. `most`: the frames
-    /// that a block of the DAW's lasts, or 0 for a file, that has no hurry.
-    pub fn open_waiting(&self, most: usize) {
+    /// much is queued, so what is short of a whole block in what comes in is never missed.
+    pub fn open_waiting(&self) {
         *lock(&self.waiting) = Some(std::thread::current());
-        self.start(most, 0, true);
+        self.start(0, 0, true);
+    }
+
+    /// A block of the DAW's took longer than it lasts: its sound broke, though it is all here. (The plugin,
+    /// that has the block whole, says so. What didn't come `take` has counted.)
+    pub fn missed(&self) {
+        if self.hush.load(Relaxed) < HUSH {
+            self.gaps.fetch_add(1, Relaxed);
+        }
     }
 
     fn start(&self, n: usize, reserve: usize, waits: bool) {
@@ -355,18 +362,10 @@ impl Link {
     pub fn answer(&self, input: &[u8], out: [&mut [u8]; 2], time: Duration) {
         let end = Instant::now() + time;
         self.wait(0, end); // (a session that begins: in order first)
-        let (began, n) = (Instant::now(), input.len() / 4);
+        let n = input.len() / 4;
         let given = self.give(input, 132);
         self.wait(n, end);
-        let came = self.output.len() >= 2 * (self.late.load(Relaxed) + n);
         self.take(given, out, 132, false);
-        // (the DAW waits no longer than its block lasts: with one that took more its sound broke, though it is
-        // all here. What didn't come `take` has counted.)
-        // shortcut: only the time here is seen, not what the plugin and the other tracks take of that block
-        let lasts = Duration::from_micros(self.size.load(Relaxed) as u64 * 1_000_000 / 48_000);
-        if came && !lasts.is_zero() && began.elapsed() > lasts && self.hush.load(Relaxed) < HUSH {
-            self.gaps.fetch_add(1, Relaxed);
-        }
     }
 
     /// Until the queues are in order with `n` frames to play beyond what came too late, or it is `end`.
@@ -874,7 +873,7 @@ mod tests {
         let engine = std::thread::spawn(|| LINK.play(&mut Echo(its)));
         LINK.set_volume(0.);
         for most in [1, 64, 100, 256] {
-            LINK.open_waiting(0);
+            LINK.open_waiting();
             let mut out = Vec::new();
             for (k, n) in [1, 64, 7, 256, 255, 64, 100, 256, 256, 3].iter().cycle().take(200).enumerate() {
                 if k == 20 {
@@ -890,7 +889,7 @@ mod tests {
             assert_eq!((f.gaps, f.reserve, f.delay), (0, 0, 0));
         }
         // one that takes longer than it is waited for is silence, and the next ones are where they were
-        LINK.open_waiting(0);
+        LINK.open_waiting();
         let mut out = Vec::new();
         for k in 0..60 {
             if k == 20 {
@@ -904,14 +903,12 @@ mod tests {
         }
         let f = LINK.figures();
         assert!(f.gaps == 1 && f.silent >= 256 && f.lost == 0, "{f:?}");
-        // one that comes, but later than its block lasts, is a cut too: the DAW didn't wait for it
-        LINK.open_waiting(MOST);
-        for k in 0..4 {
-            if k == 2 {
-                late.send(SLEEP / 4).unwrap();
-            }
+        // one that the DAW didn't wait for, though it is all here, is a cut too (the plugin says which)
+        LINK.open_waiting();
+        for k in 0..2 {
             asked(&LINK, 256, k * 256, Duration::from_secs(5));
         }
+        LINK.missed();
         let f = LINK.figures();
         assert_eq!((f.gaps, f.silent), (1, 0), "{f:?}");
         LINK.end();

@@ -15,7 +15,7 @@ Pruebas automáticas · ARM64 y x86-64
 
 Motor (fm1-core, fm1-isa, fm1-soc)                333 en ARM64, 335 en x86-64
 App                                               116 (desde la 1.6.0, sólo en el Mac)
-Plugin                                            4
+Plugin                                            6
 App con el firmware de verdad                     10 con la alpha 15 (la 14.1, sin repetir desde la 1.5.1)
 App entera, usada como la usa su página           14
 Programas al azar, compilados contra el
