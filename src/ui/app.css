@@ -220,6 +220,8 @@ dialog::backdrop { background: #03101199 }
 dialog form { display: grid; gap: 14px }
 dialog p { color: var(--soft); text-wrap: pretty }
 dialog .row { justify-content: flex-end }
+#coffee { border-color: var(--amber) }  /* (UltraRig's installer asks with an orange card) */
+#coffee a { background: var(--amber); color: var(--brown); font-weight: 600; text-decoration: none; border-radius: 2px; padding: 7px 14px }
 #drop { position: absolute; inset: 12px; z-index: 6; display: grid; place-items: center; font-size: 22px; background: #071819e6; border: 2px dashed var(--gold); pointer-events: none }
 
 @media (max-width: 1200px) {

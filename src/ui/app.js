@@ -65,9 +65,14 @@ function note(kind, text, what = "", then = null) {
   if (kind === "info" && !then) setTimeout(() => box.remove(), 9000); // (one that asks or warns stays)
 }
 
-/** What was chosen: the button's value, or the text if there is one to write. Null: nothing. */
-function ask(title, text, yes, { value = null, no = "Cancelar" } = {}) {
+/** What was chosen: the button's value, the text if there is one to write, or the one of `among`.
+    Null: nothing. */
+function ask(title, text, yes, { value = null, no = "Cancelar", among = null } = {}) {
   const dialog = $("ask"), field = dialog.querySelector("input"), row = dialog.querySelector(".row");
+  const list = dialog.querySelector("select");
+  list.hidden = !among;
+  list.setAttribute("aria-label", title);
+  list.replaceChildren(...(among || []).map(v => make("option", { value: v, textContent: v })));
   dialog.querySelector("h2").textContent = title;
   dialog.querySelector("p").textContent = text;
   dialog.querySelector("p").hidden = !text;
@@ -82,7 +87,8 @@ function ask(title, text, yes, { value = null, no = "Cancelar" } = {}) {
   if (value !== null) field.select();
   return new Promise(done => dialog.addEventListener("close", () => {
     const said = dialog.returnValue === "yes";
-    done(value === null ? said : said && field.value.trim() || null);
+    if (among) done(said && list.value || null);
+    else done(value === null ? said : said && field.value.trim() || null);
   }, { once: true }));
 }
 
@@ -209,6 +215,7 @@ async function change(ids, what, body) {
   if (!await leave(...ids)) return;
   const answer = await send(what, body);
   if (answer.error) for (const id of ids) tell(id, "resume");
+  return answer;
 }
 
 const RING = "M8 1.6 A6.4 6.4 0 0 1 13.5 11.2 M12.5 12.5 A6.4 6.4 0 0 1 3.5 12.5 M2.5 11.2 A6.4 6.4 0 0 1 7 1.7";
@@ -414,6 +421,8 @@ function menuItems(pedal) {
     }, state.banks.length < 2),
   ];
   if (!state.daw) inside.push(item("Abrir la carpeta de bancos", () => send("folder")));
+  else inside.push(make("hr"), item("Traer un banco de la app", () => bring(pedal.id)),
+    item("Guardar este banco en la app", () => give(pedal.id)));
   if (state.pedals.length > 1 || pedal.level) {
     const slider = (name, field, low, high, say, step = 1) => {
       const out = make("output", { textContent: say(pedal[field]) });
@@ -429,6 +438,23 @@ function menuItems(pedal) {
       item("Quitar esta pedalera", () => change([pedal.id], "pedal/remove", { id: pedal.id })));
   }
   return inside;
+}
+
+/** (In a DAW) One of the app's banks comes into the project, with its captures, to this pedal. */
+async function bring(id) {
+  const { banks, error } = await send("bank/app");
+  if (error) return;
+  const bank = await ask("Traer un banco de la app", "Llega con sus capturas NAM, como un banco más: los del proyecto no se tocan.", "Traer", { among: banks });
+  if (!bank) return;
+  const answer = await change([id], "bank/bring", { pedal: id, bank });
+  if (answer?.name) note("info", `Traído de la app como «${answer.name}».`);
+}
+
+/** And the other way round. (What isn't saved in the editor doesn't go: it is asked first.) */
+async function give(id) {
+  if (!await saved(id)) return;
+  const answer = await send("bank/give", { pedal: id });
+  if (answer.name) note("info", `Guardado en la app, con sus capturas, como «${answer.name}».`);
 }
 
 async function newBank(id) {
@@ -557,14 +583,19 @@ $("nam").onclick = e => {
 $("slots-close").onclick = () => openSlots(false);
 // (the pedals that don't fit in the bar: a mouse's wheel moves along them)
 $("pedals").addEventListener("wheel", e => { if (!e.deltaX) $("pedals").scrollLeft += e.deltaY }, { passive: true });
-/** Captures for the pedal in sight: one more each, or the one that takes the place of the slot's. */
+/** Captures for the pedal in sight. One: one more slot, or it takes the place of `into`'s. Several at once
+    aren't a chain: the first gets a slot if there is none, and the others go to the list, to be chosen from. */
 async function addSlots(files, into = 0) {
   const to = "nam/load?pedal=" + front + (into ? "&slot=" + into : "");
+  let empty = !state.pedals.find(p => p.id === front)?.nam.length, listed = 0;
   // (one that isn't a capture doesn't take the others with it)
   for (const f of files) {
+    const list = files.length > 1 && !empty;
     if (f.size > 16 << 20) note("error", `${f.name} es demasiado grande para ser una captura.`);
-    else await upload([f], to);
+    else if (await upload([f], to + (list ? "&list=1" : ""))) [empty, listed] = [false, listed + list];
   }
+  if (listed) note("info", listed === 1 ? "1 captura quedó en la lista, sin ranura: elígela en la que quieras."
+    : `${listed} capturas quedaron en la lista, sin ranura: elígelas en la que quieras.`);
 }
 $("slot-add").onclick = () => pick(".nam", true, addSlots);
 
@@ -655,7 +686,7 @@ function renderSlots() {
 /** Where what is changed in the captures goes. */
 function followed({ follow, at: [preset, scene] }) {
   if (!follow) return "Ahora son iguales en todos los presets.";
-  if (preset < 0) return "Sin preset: lo que cambies vale para los presets que no has tocado.";
+  if (preset < 0) return "Sin preset: lo que cambies no toca los presets que ya tienen lo suyo.";
   const name = `Preset ${presetName(preset)}`;
   if (scene < 0) return `${name}: lo que cambies es de este preset.`;
   return `${name}, escena ${scene + 1}: ` + (scene ? "lo que cambies es sólo de esta escena."
@@ -746,7 +777,7 @@ function renderSheet() {
   $("plugin").hidden = !button;
   $("check-news").checked = u.check;
   $("look-news").disabled = $("update-file").disabled = !!u.job;
-  $("about").textContent = `JS UltraRig ${state.app}. UltraRig es de su autor y no forma parte de este programa.`;
+  $("about").textContent = `JS UltraRig ${state.app}.`;
 }
 $("plugin").onclick = async e => {
   e.target.disabled = true;            // (Windows asks for permission, and it may take a while)
@@ -889,7 +920,9 @@ async function finish() {
   $("install").classList.remove("over");
   finishing = false;
   if (state.first) openSheet(true);
+  $("coffee").showModal();             // once, to who has just installed it
 }
+$("coffee").querySelector("a").onclick = () => $("coffee").close();
 
 function renderInstall() {
   const u = state.ultrarig, job = u.job, empty = state.phase === "install";
@@ -1032,7 +1065,8 @@ addEventListener("pointerdown", e => {
 const taken = () => menuOf && document.activeElement?.tagName === "IFRAME";
 addEventListener("blur", () => { if (taken()) setTimeout(() => { if (taken()) focusMenu() }, 150) });
 addEventListener("keydown", e => {
-  if (e.key === "Escape") { if (menuOf) closeMenu(); else if (!$("ask").open) { openSheet(false); openSlots(false); openPresets(false) } }
+  // (with a dialog open, Escape is for it alone: what is behind it stays)
+  if (e.key === "Escape") { if (menuOf) closeMenu(); else if (!document.querySelector("dialog[open]")) { openSheet(false); openSlots(false); openPresets(false) } }
 });
 let over = 0;
 addEventListener("dragover", e => {

@@ -97,6 +97,7 @@ def notice(folder, *paths):
 
 notice(NAME, root / "LICENSE.md")
 notice("fm1-emu", root / "vendor/LICENSE")
+notice("vst3", root / "vendor/vst3/LICENSE.txt")    # (the interfaces the plugin declares)
 if not MAC:
     notice("WebView2", *(root / "vendor/webview2" / n for n in ("LICENSE.txt", "NOTICE.txt")))
 for package in meta["packages"]:

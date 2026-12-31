@@ -18,6 +18,9 @@ const TRASH: &str = "papelera";
 const NAMS: &str = "nam";
 /// A bank's file.
 const KIND: &str = "banco";
+/// Added to a bank's file's name: what the captures do in its presets, for a bank that came with them and that no
+/// pedal has had yet (`captures_of`).
+const CAPTURES: &str = ".capturas";
 /// What a version's folder is called while it isn't all there, and while another one with its name
 /// takes its place.
 const HALF: &str = ".a-medias";
@@ -102,6 +105,10 @@ impl Store {
     pub fn app(root: PathBuf) -> Self {
         Self { app: root.clone(), root }
     }
+    /// The same, from a project.
+    pub fn of_app(&self) -> Self {
+        Self::app(self.app.clone())
+    }
 
     /// A project's, that has its own banks in `root`.
     pub fn project(root: PathBuf, app: PathBuf) -> Self {
@@ -117,6 +124,8 @@ impl Store {
             if !to.exists() {
                 let file = keep::insist(|| std::fs::read(app.bank(version, &bank)));
                 file.and_then(|f| std::fs::write(to, f)).map_err(failed("copiar un banco de la app"))?;
+                // (most have none)
+                let _ = std::fs::copy(app.captures_of(version, &bank), self.captures_of(version, &bank));
             }
         }
         Ok(())
@@ -281,6 +290,18 @@ impl Store {
         Ok(free)
     }
 
+    /// A capture that is only listed, in no slot: a project doesn't keep it, so the app has it too.
+    pub fn list_nam(&self, file: &str, bytes: &[u8]) -> Result<(), String> {
+        let name = self.add_nam(file, bytes)?;
+        let app = self.app.join(NAMS);
+        // (never over another one of that name)
+        if !app.join(&name).is_file() {
+            std::fs::create_dir_all(&app).map_err(failed("crear la carpeta de capturas"))?;
+            keep::put(&app.join(&name), &[bytes]).map_err(failed("guardar la captura"))?;
+        }
+        Ok(())
+    }
+
     /// Writes a capture under that very name, one that came from a project.
     pub fn put_nam(&self, file: &str, bytes: &[u8]) -> Result<(), String> {
         if !crate::settings::nam_file(file) {
@@ -308,6 +329,10 @@ impl Store {
         self.banks_folder(version).join(format!("{bank}.{KIND}"))
     }
 
+    pub fn captures_of(&self, version: &str, bank: &str) -> PathBuf {
+        keep::beside(&self.bank(version, bank), CAPTURES)
+    }
+
     /// A name for a new bank: that one, if no other has it.
     fn free(&self, version: &str, bank: &str) -> Result<String, String> {
         let bank = name(bank)?;
@@ -321,6 +346,7 @@ impl Store {
     /// first saves something, so what makes it be there is this one. Its name.
     pub fn create(&self, version: &str, bank: &str, memory: &Memory) -> Result<String, String> {
         let bank = self.free(version, bank)?;
+        let _ = std::fs::remove_file(self.captures_of(version, &bank)); // (of a file that was deleted by hand)
         keep::save(&self.bank(version, &bank), memory)?;
         Ok(bank)
     }
@@ -328,7 +354,9 @@ impl Store {
     /// The same, with the first name like that one that is free.
     pub fn add(&self, version: &str, bank: &str, memory: &Memory) -> Result<String, String> {
         let bank = name(bank).unwrap_or("Banco");
-        let mut names = std::iter::once(bank.to_string()).chain((2..).map(|n| format!("{bank} {n}")));
+        // (a long one leaves room for the number)
+        let short: String = bank.chars().take(36).collect();
+        let mut names = std::iter::once(bank.to_string()).chain((2..).map(|n| format!("{short} {n}")));
         let all = self.banks(version);
         let free = names.find(|n| !all.iter().any(|b| same(b, n))).unwrap_or_default();
         self.create(version, &free, memory)
@@ -338,7 +366,7 @@ impl Store {
     pub fn rename(&self, version: &str, bank: &str, to: &str) -> Result<String, String> {
         // (its own, with other capitals, is free)
         let to = if same(bank, to.trim()) { name(to)?.to_string() } else { self.free(version, to)? };
-        for more in ["", ".copia"] {
+        for more in ["", ".copia", CAPTURES] {
             let [from, to] = [bank, &to].map(|b| keep::beside(&self.bank(version, b), more));
             if from.exists() {
                 let done = keep::insist(|| std::fs::rename(&from, &to));
@@ -366,7 +394,9 @@ impl Store {
         if let Some(to) = free.as_ref().map(at) {
             keep::insist(|| std::fs::rename(from, &to)).map_err(failed("mover el banco a la papelera"))?;
         }
-        let _ = std::fs::remove_file(keep::beside(from, ".copia"));
+        for more in [".copia", CAPTURES] {
+            let _ = std::fs::remove_file(keep::beside(from, more));
+        }
         Ok(free)
     }
 }
@@ -523,6 +553,16 @@ mod tests {
         std::fs::create_dir_all(copy("Otro").join("algo")).unwrap();
         assert_eq!(s.rename("v", "Número 10", "Otro").unwrap(), "Otro");
         assert_eq!(s.banks("v"), ["limpios 2", "Otro"]);
+        // (what a bank's captures still have to give goes with its name, and not to the bin)
+        std::fs::write(s.captures_of("v", "Otro"), "x").unwrap();
+        s.rename("v", "Otro", "Nuevo").unwrap();
+        assert!(s.captures_of("v", "Nuevo").is_file() && !s.captures_of("v", "Otro").exists());
+        s.trash("v", "Nuevo").unwrap();
+        assert!(!s.captures_of("v", "Nuevo").exists());
+        // (a long name leaves room for the number of one more like it)
+        let long = "x".repeat(40);
+        s.create("v", &long, &memory(1)).unwrap();
+        assert_eq!(s.add("v", &long, &memory(1)).unwrap(), format!("{} 2", "x".repeat(36)));
     }
 
     #[test]
@@ -539,5 +579,10 @@ mod tests {
         project.add_nam("c.nam", b"c").unwrap();
         assert_eq!(app.nams(), ["A.nam", "b 9.nam", "b 10.nam"]);
         assert_eq!(project.nams(), ["A.nam", "b 9.nam", "b 10.nam", "c.nam"]);
+        // one that is only listed is the app's too; and another of a name that the app has doesn't take its place
+        project.list_nam("d.nam", b"d").unwrap();
+        project.list_nam("A.nam", b"otra").unwrap();
+        assert_eq!(app.nams(), ["A 2.nam", "A.nam", "b 9.nam", "b 10.nam", "d.nam"]);
+        assert_eq!(std::fs::read(app.nam("A.nam")).unwrap(), b"A.nam");
     }
 }

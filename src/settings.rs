@@ -23,6 +23,21 @@ pub struct Left {
     pub gate: PerPreset<nam::Gate>,
 }
 
+impl Left {
+    /// A pedal that has `bank` and does with its captures and their gate, in each of its presets, what this one would
+    /// do there: what goes with a bank from the app to a project of a DAW, and back.
+    pub fn of(&self, bank: &str) -> Self {
+        let nam = self.nam.iter().map(|n| {
+            let picks = n.picks.all(self.follow, bank);
+            let base = picks[&[0, 0]].clone();
+            Nam { picks: PerPreset { base, banks: [(bank.into(), picks)].into() } }
+        });
+        let gates = self.gate.all(self.follow, bank);
+        let gate = PerPreset { base: gates[&[0, 0]], banks: [(bank.into(), gates)].into() };
+        Self { bank: bank.into(), nam: nam.collect(), follow: true, gate, ..Self::default() }
+    }
+}
+
 /// A NAM slot at the input of a pedal: which capture is in it and what it does, in each preset.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Nam {
@@ -60,13 +75,21 @@ impl<T: Clone> PerPreset<T> {
         let its = self.banks.get(bank).filter(|_| follow);
         its.and_then(|b| b.get(&[preset, scene.max(0)]).or_else(|| b.get(&[preset, 0]))).unwrap_or(&self.base).clone()
     }
-    /// It is set where the pedal is. With no preset, that is the base.
+    /// It is set where the pedal is. With no preset, that is the base, unless the bank has something of its own for
+    /// then, as one that came from elsewhere does.
     pub fn put(&mut self, follow: bool, bank: &str, [preset, scene]: At, value: T) {
-        if follow && preset >= 0 {
+        let own = preset >= 0 || self.banks.get(bank).is_some_and(|b| b.contains_key(&[-1, 0]));
+        if follow && own {
             self.banks.entry(bank.into()).or_default().insert([preset, scene.max(0)], value);
         } else {
             self.base = value;
         }
+    }
+    /// What it is with no preset, in each preset of `bank`, and in each of its scenes with something of its own
+    /// there, one by one.
+    pub fn all(&self, follow: bool, bank: &str) -> BTreeMap<At, T> {
+        let own = self.banks.get(bank).filter(|_| follow).into_iter().flat_map(BTreeMap::keys).copied();
+        (-1..PRESETS).map(|p| [p, 0]).chain(own).map(|at| (at, self.get(follow, bank, at))).collect()
     }
     /// A bank goes by another name, or else a copy of it goes by that one (`stays`).
     pub fn rename(&mut self, from: &str, to: &str, stays: bool) {
@@ -76,6 +99,9 @@ impl<T: Clone> PerPreset<T> {
         }
     }
 }
+
+/// The presets of a bank.
+pub const PRESETS: i32 = 32;
 
 /// A name that a capture's file can have: of no folder but that of the captures.
 pub fn nam_file(name: &str) -> bool {
@@ -237,7 +263,8 @@ fn text(v: &Value) -> Option<String> {
 
 /// What `v` says (`read`), and in its "presets" what each bank has of its own: {bank: [{"p": 0, "s": 1, ...}]}.
 fn per_preset<T>(v: &Value, read: impl Fn(&Value) -> T) -> PerPreset<T> {
-    let one = |e: &Value| Some(([within(&e["p"], &PRESET)?, within(&e["s"], &PRESET)?], read(e)));
+    // (preset -1 is none: a bank that came from elsewhere says what it does then)
+    let one = |e: &Value| Some(([within(&e["p"], &AT)?, within(&e["s"], &PRESET)?], read(e)));
     let bank = |(name, all): (&String, &Value)| {
         (name.clone(), all.as_array().into_iter().flatten().filter_map(one).collect())
     };
@@ -383,6 +410,31 @@ impl Settings {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_a_pedal_does_in_a_bank_is_said_preset_by_preset() {
+        let pick = |file: &str| Pick { file: file.into(), set: Default::default() };
+        let mut picks = PerPreset { base: pick("a.nam"), ..Default::default() };
+        picks.put(true, "Uno", [3, 0], pick("b.nam"));
+        picks.put(true, "Uno", [3, 2], pick("c.nam"));
+        let mut left = Left { bank: "Uno".into(), follow: true, nam: vec![Nam { picks }], ..Default::default() };
+        let of = left.of("Uno");
+        let at = |preset, scene| of.nam[0].picks.get(true, "Uno", [preset, scene]).file;
+        assert_eq!([at(0, 0), at(3, 1), at(3, 2), at(4, 2)], ["a.nam", "b.nam", "c.nam", "a.nam"]);
+        assert_eq!((of.nam[0].picks.banks["Uno"].len(), of.follow), (34, true));
+        // (what it does with no preset goes too, whatever the pedal that takes it does then)
+        let mut there = of.nam[0].picks.clone();
+        there.base = pick("z.nam");
+        assert_eq!(there.get(true, "Uno", [-1, 0]).file, "a.nam");
+        there.put(true, "Uno", [-1, -1], pick("d.nam"));
+        assert_eq!([there.get(true, "Uno", [-1, 0]).file, there.base.file], ["d.nam", "z.nam"]);
+        // it is read as it is written
+        let file = Settings { pedals: vec![of.clone()], ..Default::default() }.file();
+        assert_eq!(Settings::read(&file).pedals, [of]);
+        // (one that doesn't follow them does in all of them what its base says)
+        left.follow = false;
+        assert_eq!(left.of("Uno").nam[0].picks.get(true, "Uno", [3, 2]).file, "a.nam");
+    }
+
     fn pick(file: &str, on: bool, input: i32, output: i32) -> Pick {
         Pick { file: file.into(), set: nam::Set { on, input, output } }
     }
@@ -453,7 +505,7 @@ mod tests {
         }
         let odd = r#"{"version":3,"versions":[],"pedals":[{"level":0},7,{"bank":"a","level":99,"late":-1,
             "nam":[7,{"file":"../x.nam"},{"file":"a.wav"},{"file":"b.nam","in":99,"presets":{"a":[7,{"s":0},
-            {"p":-1,"s":0},{"p":1000,"s":0}],"z":3}}],"follow":1,"gate":{"on":"sí","db":-19,"presets":[1]}}],"side":"sí",
+            {"p":-2,"s":0},{"p":1000,"s":0}],"z":3}}],"follow":1,"gate":{"on":"sí","db":-19,"presets":[1]}}],"side":"sí",
             "card":null,"input":-3,"output":9999,"buffer":99999,"reserve":-1,"gain":21,"volume":"alto",
             "midi":[],"first":0,"check":2,"looked":-4,"window":[1,2,3,4],
             "units":{"GT":{"on":1,"input":999,"midi":7,"channel":17,"take_program":128,"cc":-1,"bank":3},"x":3}}"#;

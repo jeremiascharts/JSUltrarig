@@ -257,7 +257,7 @@ mod system {
 }
 
 /// GitHub wants every program to say a name.
-const AGENT: &str = "ultrarig-launcher";
+const AGENT: &str = "js-ultrarig";
 
 #[cfg(test)]
 mod tests {

@@ -42,7 +42,8 @@
       <button id="from-file">Instalar desde un archivo</button>
       <p class="small">Se descarga del GitHub de su autor, que lo publica gratis para uso personal y no comercial.
         <a href="https://github.com/manuaguirre9/ultrarig/blob/main/LICENSE.md" target="_blank" rel="noreferrer">Ver su licencia</a>.
-        También puedes soltar aquí su paquete para Windows y la Tank-G v2, que acaba en «-v2-win.zip».</p>
+        También puedes soltar aquí su paquete para Windows y la Tank-G v2, que acaba en «-v2-win.zip».
+        JS UltraRig es un programa aparte, no oficial.</p>
     </div>
     <button id="install-stop" hidden>Cancelar</button>
   </div>
@@ -107,7 +108,7 @@
     <label>Controlador MIDI<select id="midi"></select></label>
   </form>
   <dl id="figures"></dl>
-  <p id="in-daw" class="small">Los presets, las pedaleras y sus bancos se guardan con el proyecto del DAW, y lo que cambies aquí no toca los de la app. Guarda el preset en la pedalera antes de guardar el proyecto. UltraRig se instala y se actualiza en la app. Si usas tu multiefectos de interfaz, márcalo en los Ajustes de la app: así se intenta callarlo y se te avisa.</p>
+  <p id="in-daw" class="small">Los presets, las pedaleras y sus bancos se guardan con el proyecto del DAW, y lo que cambies aquí no toca los de la app. Guarda el preset en la pedalera antes de guardar el proyecto. Para llevar un banco a la app o traer uno de ella, otro clic en la pedalera. UltraRig se instala y se actualiza en la app. Si usas tu multiefectos de interfaz, márcalo en los Ajustes de la app: así se intenta callarlo y se te avisa.</p>
   <h3 class="of-plugin">Plugin para tu DAW</h3>
   <p id="plugin-text" class="small of-plugin"></p>
   <button id="plugin" class="of-plugin"></button>
@@ -118,6 +119,7 @@
     <button id="look-news">Buscar ahora</button>
     <button id="update-file">Instalar desde un archivo</button>
   </div>
+  <p class="small">UltraRig es de Manuel Aguirre, que lo publica gratis: <a href="https://ultrarig.app/coffee" target="_blank" rel="noreferrer">invítale un café</a>. JS UltraRig es un programa aparte y no oficial: no lo hacen ni lo respaldan él ni M-VAVE. Sus fallos no los mandes con «Enviar reporte» del editor, que le escribe a él.</p>
   <p id="about" class="small"></p>
 </aside>
 
@@ -146,7 +148,7 @@
   </div>
   <ol id="slots"></ol>
   <button id="slot-add" class="main">Cargar un .nam</button>
-  <p class="small">También puedes arrastrarlo aquí.</p>
+  <p class="small">También puedes arrastrarlo aquí. Si cargas varios a la vez no se encadenan: quedan en la lista.</p>
   <div id="gate">
     <div class="head"><strong>Puerta de ruido</strong><button id="gate-on" data-what="gate" role="switch" aria-label="Puerta de ruido"></button></div>
     <label>Umbral<input type="range" id="gate-db" min="-90" max="-20" step="1"><output></output></label>
@@ -157,7 +159,13 @@
 
 <div id="menu" role="menu" hidden></div>
 <div id="notes" role="status" aria-live="polite"></div>
-<dialog id="ask"><form method="dialog"><h2></h2><p></p><input type="text" maxlength="40" spellcheck="false" hidden><div class="row"></div></form></dialog>
+<dialog id="ask"><form method="dialog"><h2></h2><p></p><input type="text" maxlength="40" spellcheck="false" hidden><select hidden></select><div class="row"></div></form></dialog>
+<!-- As UltraRig's own installer does at its end: it asks for a coffee for its author. -->
+<dialog id="coffee" aria-labelledby="coffee-title"><form method="dialog">
+  <h2 id="coffee-title">Invítale un café al autor de UltraRig</h2>
+  <p>UltraRig lo hace Manuel Aguirre, gratis y en su tiempo libre. Si lo vas a usar, puedes ayudarle a que siga. JS UltraRig no recibe nada.</p>
+  <div class="row"><button>Ahora no</button><a href="https://ultrarig.app/coffee" target="_blank" rel="noreferrer">Invitar un café</a></div>
+</form></dialog>
 <div id="drop" hidden>Suelta aquí el archivo</div>
 <input type="file" id="file" multiple hidden>
 <script src="app.js"></script>

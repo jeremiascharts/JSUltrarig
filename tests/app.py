@@ -224,6 +224,29 @@ class App:
             self.kill()
 
 
+class Daw(App):
+    """The program as a DAW's plugin begins it: for a project, with what that one kept."""
+
+    def __init__(self, app, home):
+        self.home, self.process, self.data = home, None, app.data
+
+    def open(self, kept=b""):
+        env = {**os.environ, "HOME": str(self.home)}
+        self.process = subprocess.Popen([PROGRAM, "--plugin"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.process.stdin.write(len(kept).to_bytes(4, "little") + kept), self.process.stdin.flush()
+        self.url = self.process.stdout.readline().decode().strip()
+        assert self.url.startswith("http://127.0.0.1:"), self.url
+        self.state, self.notes, self.now, self.asked = None, [], [], []
+        self.stream = self.ask("live")
+        threading.Thread(target=self._live, args=(self.stream,), daemon=True).start()
+        self.until(lambda s: s["daw"])
+        return self
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(8)
+
+
 PRESET = ["FXA P 99 57", "PSAVE 0 PRIMERO"]
 
 
@@ -686,6 +709,89 @@ def the_captures_and_their_gate_change_with_the_preset_and_the_scene(a):
     go("PLOAD 1", [1, -1], [True, False, True])
     a.good("nam/follow", pedal=id, on=False)
     there([1, -1], [True, True, True])
+
+
+@test
+def banks_go_between_the_app_and_a_daw_s_project_with_their_captures(a):
+    # (where a plugin looks for the app: the home of who runs it)
+    home = a.folder.parent / "casa"
+    a.folder = home / "Library/Application Support/JS UltraRig"
+    a.folder.mkdir(parents=True)
+    a.data = a.folder / "datos"
+    a.publish()
+    a.open()
+    a.install()
+    id = a.on(1)["pedals"][0]["id"]
+    a.order(0, "LVL")                                  # (in no preset: what is added there is in all)
+    a.until(lambda s: s["pedals"][0]["at"][0] == -1)
+    # several at once: a slot for the first, and the others to the list
+    assert a.send("nam/load", CAPTURE, pedal=id, name="Plexi.nam")["ok"]
+    assert a.send("nam/load", CAPTURE, pedal=id, name="Limpio.nam", list=1)["ok"]
+    a.until(lambda s: s["captures"] == ["Limpio.nam", "Plexi.nam"] and [n["name"] for n in s["pedals"][0]["nam"]] == ["Plexi"])
+    names = lambda app: " ".join(l for l in app.order(0, "PLIST").splitlines() if l.startswith("PRE "))
+    does = lambda s: [(n["name"], n["on"], n["out"]) for n in s["pedals"][0]["nam"]]
+    def at_preset(app, preset, plays):
+        app.order(0, f"PLOAD {preset}")
+        app.until(lambda s: s["pedals"][0]["at"][0] == preset and does(s) == plays, why=f"{preset}: {plays}")
+    a.order(0, "PSAVE 1 DOS", "PSAVE 0 UNO")
+    at_preset(a, 0, [("Plexi", True, 0)])
+    a.good("nam/set", pedal=id, slot=a.state["pedals"][0]["nam"][0]["id"], out=-3)
+    # (and one more bank, with no preset saved: what it plays then)
+    for order, bank in [("bank/new", "Sin presets"), ("bank/open", "Principal")]:
+        a.good(order, pedal=id, **{"name" if order == "bank/new" else "bank": bank})
+        a.until(lambda s: (s["pedals"][0]["bank"], s["pedals"][0]["state"]) == (bank, "on"))
+    a.close()
+
+    # a project: the app's banks, and one of them made its own with another capture
+    daw = Daw(a, home).open()
+    id = daw.on(1)["pedals"][0]["id"]
+    had = ["Principal", "Sin presets"]
+    assert daw.state["banks"] == had and daw.do("bank/app")["banks"] == had
+    daw.order(0, "PSAVE 2 EN EL PROYECTO")
+    at_preset(daw, 2, [("Plexi", True, 0)])
+    slot = daw.state["pedals"][0]["nam"][0]["id"]
+    daw.good("nam/file", pedal=id, slot=slot, file="Limpio.nam")
+    daw.good("nam/set", pedal=id, slot=slot, out=4)
+    assert daw.do("bank/give", pedal=id)["name"] == "Principal 2"
+    kept = daw.ask("project").read()
+    daw.close()
+    assert a.banks() == ["Principal", "Principal 2", "Sin presets"] and (a.data / "alpha15/bancos/Principal 2.banco.capturas").is_file()
+
+    # in the app: it is there, and as it was in the project; the one it had, untouched
+    a.open()
+    id = a.on(1)["pedals"][0]["id"]
+    a.good("bank/open", pedal=id, bank="Principal 2")
+    a.on(1)
+    assert "EN EL PROYECTO" in names(a)
+    at_preset(a, 2, [("Limpio", True, 4)])
+    at_preset(a, 0, [("Plexi", True, -3)])
+    assert not (a.data / "alpha15/bancos/Principal 2.banco.capturas").exists()
+    a.good("bank/open", pedal=id, bank="Principal")
+    a.on(1)
+    assert "EN EL PROYECTO" not in names(a)
+    # what changes there goes to the project when it is asked for
+    a.order(0, "PSAVE 3 DE LA APP")
+    at_preset(a, 3, [("Plexi", True, 0)])
+    a.good("nam/set", pedal=id, slot=a.state["pedals"][0]["nam"][0]["id"], on=False)
+    a.close()
+
+    daw = Daw(a, home).open(kept)
+    id = daw.on(1)["pedals"][0]["id"]
+    assert daw.state["banks"] == ["Principal", "Principal 2", "Sin presets"] and "DE LA APP" not in names(daw)
+    daw.bad("bank/bring", "ya no está", pedal=id, bank="Nada")
+    assert daw.do("bank/bring", pedal=id, bank="Principal")["name"] == "Principal 3"
+    daw.until(lambda s: (s["pedals"][0]["bank"], s["pedals"][0]["state"]) == ("Principal 3", "on"))
+    assert "DE LA APP" in names(daw)
+    at_preset(daw, 3, [("Plexi", False, 0)])
+    at_preset(daw, 0, [("Plexi", True, -3)])
+    # one with no preset brings what it does then, whatever this one does with no preset
+    daw.good("bank/new", pedal=id, name="Otro")
+    daw.until(lambda s: (s["pedals"][0]["bank"], s["pedals"][0]["state"], s["pedals"][0]["at"][0]) == ("Otro", "on", -1))
+    daw.good("nam/set", pedal=id, slot=daw.state["pedals"][0]["nam"][0]["id"], on=False)
+    assert daw.do("bank/bring", pedal=id, bank="Sin presets")["name"] == "Sin presets 2"
+    daw.until(lambda s: (s["pedals"][0]["bank"], s["pedals"][0]["state"], s["pedals"][0]["at"][0]) == ("Sin presets 2", "on", -1))
+    daw.until(lambda s: [n[:2] for n in does(s)] == [("Plexi", True)], why="las del banco, sin preset")
+    daw.close()
 
 
 @test

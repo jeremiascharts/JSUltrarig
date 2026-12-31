@@ -9,7 +9,7 @@ use crate::{
     port::{At, Device, Port, Say},
     rack::Player,
     rig::Rig,
-    settings::{Left, Nam, PerPreset, Pick},
+    settings::{Left, Nam, PerPreset, Pick, PRESETS},
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -247,6 +247,12 @@ impl Pedal {
     }
 }
 
+/// What a bank's file has in it.
+pub fn read_bank(path: &Path) -> Result<Memory, String> {
+    let file = keep::insist(|| std::fs::read(path)).map_err(|e| format!("No se pudo leer el banco: {e}"))?;
+    Ok(keep::decode(&file).ok_or("El banco está dañado.")?)
+}
+
 /// What its output is multiplied by. `pan` is a balance: in the middle both sides are as they were.
 fn gains(level: i32, pan: i32) -> rack::Gains {
     let all = if level <= *settings::LEVEL.start() { 0. } else { 10f32.powf(level as f32 / 20.) };
@@ -306,8 +312,44 @@ impl State {
         let after = self.pedals.iter().map(|p| p.place + 1).max().unwrap_or(0);
         (after..most).next().or_else(|| (0..most).rev().find(|i| !taken(i)))
     }
-    fn memory(&self) -> Result<usize, String> {
+    pub(super) fn memory(&self) -> Result<usize, String> {
         Ok(self.firmware.as_ref().ok_or("Instala primero UltraRig.")?.memory)
+    }
+    /// The captures of the pedal number `i` and their gate do in its bank what `of` says (`Left::of`). It gets the
+    /// slots that it lacks, off in its other banks, and those that it has more are off in this one.
+    fn take(&mut self, i: usize, of: &Left) {
+        if of.nam.is_empty() && self.pedals[i].nam.is_empty() {
+            return;
+        }
+        let off = |mut pick: Pick| {
+            pick.set.on = false;
+            pick
+        };
+        // (one that never had any has had nothing to untick)
+        let had = !self.pedals[i].nam.is_empty() || !self.pedals[i].gate.banks.is_empty();
+        for n in of.nam.iter().skip(self.pedals[i].nam.len()) {
+            let picks = PerPreset { base: off(n.picks.base.clone()), ..Default::default() };
+            let id = self.number();
+            self.pedals[i].nam.push(Capture { id, its: Nam { picks }, read: Vec::new(), daw: None });
+        }
+        let p = &mut self.pedals[i];
+        for (k, c) in p.nam.iter_mut().enumerate() {
+            let its = match of.nam.get(k) {
+                Some(n) => n.picks.all(true, &of.bank),
+                None => {
+                    let off = off(c.its.picks.base.clone());
+                    (-1..PRESETS).map(|n| ([n, 0], off.clone())).collect()
+                }
+            };
+            c.its.picks.banks.insert(p.bank.clone(), its);
+        }
+        p.gate.banks.insert(p.bank.clone(), of.gate.all(true, &of.bank));
+        // (and it is said: its other banks change with it)
+        if !std::mem::replace(&mut p.follow, true) && had {
+            let said = "«Cambiar con el preset y la escena» vuelve a estar marcado en esta pedalera: cada banco suena \
+                        otra vez con lo que tenía en cada preset.";
+            self.notes.push((false, said.into()));
+        }
     }
     /// What every pedal remembers of the presets of a bank goes by another name (`stays`: by that one too).
     fn rename_memory(&mut self, from: &str, to: &str, stays: bool) {
@@ -548,6 +590,17 @@ impl App {
         Ok(())
     }
 
+    /// A capture from a .nam file that goes to the list and into no slot, to be chosen from.
+    pub fn list_nam(&self, name: &str, file: &[u8]) -> Result<(), String> {
+        nam::Slot::load(0, file, nam::Set::default()).map_err(|e| format!("{name}: {e}"))?;
+        self.store.list_nam(name, file)?;
+        let captures = self.store.nams();
+        let mut s = self.lock();
+        s.captures = captures;
+        self.tell(&mut s);
+        Ok(())
+    }
+
     /// Another file in the slot number `k`, where the pedal is (in every preset if it doesn't follow them).
     fn choose(p: &mut Pedal, k: usize, file: String) {
         let set = p.has(&p.nam[k]).set;
@@ -691,9 +744,33 @@ impl App {
         Ok(())
     }
 
+    /// A bank that came with its captures, between the app and a project, gives them to the first pedal that has it.
+    // shortcut: its note goes before the settings are written, a few seconds later: killed in between, it is brought
+    // once more.
+    fn welcome(&'static self, s: &mut State, i: usize) {
+        let bank = s.pedals[i].bank.clone();
+        let note = self.store.captures_of(&s.settings.version, &bank);
+        let Ok(file) = std::fs::read(&note) else { return };
+        if let Some(of) = Settings::read(&file).pedals.first() {
+            s.take(i, of);
+            s.number_captures(&self.orders);
+            self.ports[s.pedals[i].place].follow(s.pedals[i].follow || self.in_daw());
+            self.read_captures(s, i);
+            self.keep(s);
+        }
+        let _ = std::fs::remove_file(note);
+        // (and what an update copied to other versions: what pedals remember of a bank is for all of them)
+        for other in s.installed.iter().map(|v| self.store.captures_of(v, &bank)) {
+            if std::fs::read(&other).is_ok_and(|its| its == file) {
+                let _ = std::fs::remove_file(other);
+            }
+        }
+    }
+
     /// Switches the pedal number `i` on with its bank, whatever it was doing.
     fn boot(&'static self, s: &mut State, i: usize) {
         let Some(firmware) = s.firmware.clone() else { return };
+        self.welcome(s, i);
         let (version, turn) = (s.settings.version.clone(), s.number());
         let p = &mut s.pedals[i];
         p.stop.store(true, Relaxed);
@@ -1088,14 +1165,14 @@ impl App {
         s.installed.iter().any(|v| v != now && self.store.banks(v).iter().any(|b| b == bank))
     }
 
-    /// The bank of a pedal again, with another name, for it to go on with the new one.
-    pub fn copy_bank(&'static self, id: usize, name: &str) -> Result<(), String> {
+    /// A pedal as it is left, and what its bank has in it once all that it saved is there.
+    pub(super) fn bank_of(&self, id: usize) -> Result<(Left, Memory), String> {
         let began = Instant::now();
         let mut s = self.lock();
-        let (path, bank) = loop {
+        let (path, left) = loop {
             let p = &s.pedals[s.find(id)?];
             if self.written(&s, p) {
-                break (self.store.bank(&s.settings.version, &p.bank), p.bank.clone());
+                break (self.store.bank(&s.settings.version, &p.bank), p.left());
             }
             if began.elapsed() > WRITTEN {
                 return Err("La pedalera todavía está guardando. Vuelve a intentarlo.".into());
@@ -1103,9 +1180,13 @@ impl App {
             s = self.wait(s);
         };
         drop(s);
-        let file = keep::insist(|| std::fs::read(&path)).map_err(|e| format!("No se pudo leer el banco: {e}"))?;
-        let memory = keep::decode(&file).ok_or("El banco está dañado.")?;
-        self.new_bank(id, name, Some(memory), false, Some(&bank))
+        Ok((left, read_bank(&path)?))
+    }
+
+    /// The bank of a pedal again, with another name, for it to go on with the new one.
+    pub fn copy_bank(&'static self, id: usize, name: &str) -> Result<(), String> {
+        let (left, memory) = self.bank_of(id)?;
+        self.new_bank(id, name, Some(memory), false, Some(&left.bank))
     }
 
     pub fn rename_bank(&self, id: usize, to: &str) -> Result<(), String> {

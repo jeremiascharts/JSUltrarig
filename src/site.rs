@@ -61,8 +61,10 @@ fn answer(t: &mut Talk, app: &'static App) -> Result<Then> {
         ("POST", "nam/load") => {
             let (id, name) = (t.number("pedal"), t.query("name").unwrap_or_default());
             let slot = t.number("slot"); // (the one it takes the place of; none: one more)
+            let listed = t.query("list").is_some(); // (into no slot)
             let file = t.body(NAM)?;
-            said(t, app.add_nam(id.unwrap_or(0), &name, &file, slot).map(|()| json!({})))?
+            let done = if listed { app.list_nam(&name, &file) } else { app.add_nam(id.unwrap_or(0), &name, &file, slot) };
+            said(t, done.map(|()| json!({})))?
         }
         ("POST", what) if what.starts_with("do/") => {
             let body = t.body(BODY)?;
@@ -182,6 +184,10 @@ fn act(app: &'static App, what: &str, with: &Value) -> std::result::Result<Value
         "bank/copy" => app.copy_bank(id("pedal"), text("name"))?,
         "bank/rename" => app.rename_bank(id("pedal"), text("name"))?,
         "bank/trash" => app.trash_bank(id("pedal"))?,
+        // (in a project: the app's banks, and one to or from there)
+        "bank/app" => return Ok(json!({ "banks": app.apps_banks()? })),
+        "bank/bring" => return Ok(json!({ "name": app.bring_bank(id("pedal"), text("bank"))? })),
+        "bank/give" => return Ok(json!({ "name": app.give_bank(id("pedal"))? })),
         "folder" => app.show_banks()?,
         "plugin" => app.install_plugin()?,
         "install" => app.install(text("from") == "web")?,

@@ -3,9 +3,9 @@
 // banks and the settings begin as the app's, and from then on they are the project's, that keeps them:
 // here they are in a folder that lasts as long as this. The other end is `plugin/src/lib.rs`.
 use super::*;
-use crate::{http, poll, site, window};
+use crate::{http, keep::Memory, poll, releases, settings::Left, site, window};
 use miniz_oxide::{deflate, inflate};
-use pedals::carry;
+use pedals::{carry, fit, read_bank};
 use std::{
     io::{Read, Write},
     sync::mpsc::{channel, RecvTimeoutError::Timeout},
@@ -141,7 +141,9 @@ fn pack(set: &Settings, mine: &Store, app: &Store, played: &[String]) -> Vec<u8>
     }
     for bank in banks {
         let [its, apps] = [mine, app].map(|s| keep::insist(|| std::fs::read(s.bank(&set.version, &bank))).ok());
-        let used = set.pedals.iter().any(|p| p.bank == bank);
+        // (what the app's one still has to give has been given here: borrowed again, it would be given again)
+        let given = app.captures_of(&set.version, &bank).is_file() && !mine.captures_of(&set.version, &bank).is_file();
+        let used = given || set.pedals.iter().any(|p| p.bank == bank);
         if let Some(file) = its.filter(|its| used || Some(its) != apps.as_ref()) {
             put(bank.as_bytes());
             put(&file);
@@ -226,6 +228,12 @@ fn unpack(kept: &[u8], app: &Store, mine: &Store) -> Result<(), String> {
         done.map_err(|e| format!("El banco «{bank}» del proyecto: {e}"))?; // (the same: it would be lost)
     }
     mine.borrow(&set.version)?;
+    // (what came with one of those names the app's captures: here some of them may go by another name)
+    for bank in mine.banks(&set.version) {
+        let Some(mut of) = read_note(&mine.captures_of(&set.version, &bank)) else { continue };
+        // (a project is loaded all the same without it)
+        let _ = moved(&mut of, app, mine).and_then(|()| leave_note(mine, &set.version, &bank, of));
+    }
     keep::put(&mine.file(SETTINGS), &[&set.file()]).map_err(|e| format!("No se pudo escribir: {e}"))
 }
 
@@ -359,6 +367,113 @@ impl App {
             }
             Owner::over(self) || on.is_some_and(|t| t.elapsed() > FADED)
         });
+    }
+}
+
+/// A bank goes from the app to a project, or back, with its captures: its memory, made for the version that gets it
+/// (whose program ends at `start`), and what its captures do in its presets (`of`, see `Left::of`). Always as one more
+/// bank there, never over one. Its name there.
+fn pass(
+    memory: Memory,
+    mut of: Left,
+    from: &Store,
+    to: &Store,
+    version: &str,
+    start: usize,
+    name: &str,
+) -> Result<String, String> {
+    let memory = fit(memory, start)?;
+    moved(&mut of, from, to)?;
+    let name = to.add(version, name, &memory)?;
+    leave_note(to, version, &name, of)?;
+    Ok(name)
+}
+
+/// What a bank's captures have still to give to the pedal that gets it (`App::welcome`).
+fn read_note(path: &Path) -> Option<Left> {
+    Settings::read(&std::fs::read(path).ok()?).pedals.into_iter().next()
+}
+
+fn leave_note(store: &Store, version: &str, bank: &str, of: Left) -> Result<(), String> {
+    let note = Settings { pedals: vec![of], ..Default::default() }.file();
+    keep::put(&store.captures_of(version, bank), &[&note]).map_err(|e| format!("No se pudo escribir: {e}"))
+}
+
+/// The captures that `of` names go from `from` to `to`, and `of` names them as they are there.
+fn moved(of: &mut Left, from: &Store, to: &Store) -> Result<(), String> {
+    let mut there = BTreeMap::new();
+    for n in &mut of.nam {
+        for pick in n.picks.banks.values_mut().flat_map(BTreeMap::values_mut).chain([&mut n.picks.base]) {
+            if !there.contains_key(&pick.file) {
+                let file = match keep::insist(|| std::fs::read(from.nam(&pick.file))) {
+                    Ok(bytes) => to.add_nam(&pick.file, &bytes)?,
+                    // (it wasn't there already: it goes by its name, and says so)
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => pick.file.clone(),
+                    Err(e) => return Err(format!("No se pudo leer «{}»: {e}", pick.file)),
+                };
+                there.insert(pick.file.clone(), file);
+            }
+            pick.file = there[&pick.file].clone();
+        }
+    }
+    Ok(())
+}
+
+impl App {
+    // ---- The banks of the app, from a project
+
+    /// The app: its folder, its settings and the version that it is in.
+    fn of_app(&self) -> Result<(Store, Settings, String), String> {
+        let app = self.store.of_app();
+        let set = Settings::read(&keep::insist(|| std::fs::read(app.file(SETTINGS))).unwrap_or_default());
+        let versions = app.versions();
+        let version = versions.iter().find(|v| **v == set.version).or(versions.first()).cloned();
+        Ok((app, set, version.ok_or("La app no tiene UltraRig instalado.")?))
+    }
+
+    pub fn apps_banks(&self) -> Result<Vec<String>, String> {
+        let (app, _, version) = self.of_app()?;
+        Ok(app.banks(&version))
+    }
+
+    /// One of the app's banks comes into the project, as one more, to this pedal. Its name here.
+    pub fn bring_bank(&'static self, id: usize, bank: &str) -> Result<String, String> {
+        let (app, set, version) = self.of_app()?;
+        if !app.banks(&version).iter().any(|b| b == bank) {
+            return Err("Ese banco ya no está.".into());
+        }
+        // what its captures do in the app: what it still has to give, or else what they do in the pedal that has it,
+        // or in one that had it, or in the first one
+        let of = read_note(&app.captures_of(&version, bank)).unwrap_or_else(|| {
+            let has = |p: &&Left| p.bank == bank;
+            let had = |p: &&Left| p.gate.banks.contains_key(bank) || p.nam.iter().any(|n| n.picks.banks.contains_key(bank));
+            let left = set.pedals.iter().find(has).or_else(|| set.pedals.iter().find(had)).or(set.pedals.first());
+            left.map(|p| p.of(bank)).unwrap_or_default()
+        });
+        let memory = read_bank(&app.bank(&version, bank))?;
+        let (mine, start) = {
+            let s = self.lock();
+            (s.settings.version.clone(), s.memory()?)
+        };
+        if memory.start > start {
+            let its = releases::label(&mine);
+            return Err(format!("Este proyecto usa UltraRig {its}, anterior al de la app, y no entiende sus bancos. \
+                                Para traer uno, vuelve a esa versión en los Ajustes de la app."));
+        }
+        let name = pass(memory, of, &app, &self.store, &mine, start, bank)?;
+        let mut s = self.lock();
+        s.banks = self.store.banks(&mine);
+        drop(s);
+        self.open_bank(id, &name, None)?;
+        Ok(name)
+    }
+
+    /// The bank of a pedal goes to the app, as one more there. Its name there.
+    pub fn give_bank(&self, id: usize) -> Result<String, String> {
+        let (app, _, version) = self.of_app()?;
+        let start = app.firmware(&version)?.memory;
+        let (left, memory) = self.bank_of(id)?;
+        pass(memory, left.of(&left.bank), &self.store, &app, &version, start, &left.bank)
     }
 }
 
@@ -531,6 +646,28 @@ mod tests {
     }
 
     #[test]
+    fn a_bank_goes_across_with_its_captures_as_one_more() {
+        let dir = Dir::new("across");
+        let [from, to] = ["a", "b"].map(|n| Store::new(dir.0.join(n)).unwrap());
+        let memory = Memory { start: 0xf0000, bytes: vec![1; TOP - 0xf0000] };
+        std::fs::create_dir_all(to.banks_folder("v")).unwrap();
+        to.create("v", "Uno", &memory).unwrap();
+        // (the same name, another capture)
+        from.add_nam("Plexi.nam", b"la que va").unwrap();
+        to.add_nam("Plexi.nam", b"la que estaba").unwrap();
+        let pick = Pick { file: "Plexi.nam".into(), set: nam::Set { on: true, input: 0, output: -3 } };
+        let picks = PerPreset { base: pick, ..Default::default() };
+        let left = Left { bank: "Uno".into(), nam: vec![Nam { picks }], ..Default::default() };
+        let name = pass(memory.clone(), left.of("Uno"), &from, &to, "v", memory.start, "Uno").unwrap();
+        assert_eq!(name, "Uno 2");
+        let note = Settings::read(&std::fs::read(to.captures_of("v", &name)).unwrap()).pedals.remove(0);
+        let came = note.nam[0].picks.get(true, &note.bank, [31, 0]);
+        assert_eq!((&came.file[..], came.set.output), ("Plexi 2.nam", -3));
+        assert_eq!(std::fs::read(to.nam(&came.file)).unwrap(), b"la que va");
+        assert_eq!(std::fs::read(to.nam("Plexi.nam")).unwrap(), b"la que estaba");
+    }
+
+    #[test]
     fn what_a_project_keeps_comes_back() {
         let dir = Dir::new("daw");
         let app = Store::new(dir.0.join("app")).unwrap();
@@ -617,6 +754,28 @@ mod tests {
         let pedal = &set.pedals[0];
         let output = pedal.nam[0].picks.base.set.output;
         assert_eq!((pedal.at, pedal.follow, &pedal.gate, output), ([2, 0], true, &PerPreset::default(), -3));
+        // what comes with a bank of the app that the project didn't have names the captures as it gets them
+        app.create("alpha15", "Cuatro", &memory(4)).unwrap();
+        app.add_nam("Nota.nam", b"la del banco").unwrap();
+        let named = || {
+            let base = Pick { file: "Nota.nam".into(), ..Default::default() };
+            Nam { picks: PerPreset { base, ..Default::default() } }
+        };
+        let there = Left { bank: "Cuatro".into(), nam: vec![named()], ..Default::default() };
+        let note = Settings { pedals: vec![there.of("Cuatro")], ..Default::default() }.file();
+        std::fs::write(app.captures_of("alpha15", "Cuatro"), note).unwrap();
+        five.put_nam("Nota.nam", b"la del proyecto").unwrap();
+        let mut too = own.clone();
+        too.pedals[0].nam.push(named());
+        let (seven, _) = project("i", &pack(&too, &five, &app, &[]));
+        let came = Settings::read(&std::fs::read(seven.captures_of("alpha15", "Cuatro")).unwrap()).pedals.remove(0);
+        let read = |file: &str| std::fs::read(seven.nam(file)).unwrap();
+        assert_eq!(read(&came.nam[0].picks.get(true, "Cuatro", [0, 0]).file), b"la del banco");
+        assert_eq!(read("Nota.nam"), b"la del proyecto");
+        // once a pedal has had them, that bank is the project's: they don't come to it again
+        std::fs::remove_file(seven.captures_of("alpha15", "Cuatro")).unwrap();
+        let (eight, _) = project("j", &pack(&too, &seven, &app, &[]));
+        assert!(!eight.captures_of("alpha15", "Cuatro").exists());
         // one that was playing and isn't there: nothing, and the plugin keeps what it had
         std::fs::remove_file(five.nam("Plexi.nam")).unwrap();
         assert!(pack(&own, &five, &app, &["Plexi.nam".into()]).is_empty());

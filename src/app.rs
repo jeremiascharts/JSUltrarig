@@ -753,6 +753,7 @@ impl App {
         // computer at its limit
         let (mut mute, mut through, mut tight) = (None, Choice::default(), 0);
         let mut tried = false;
+        let mut ticks = 0u32;
         while !self.over.load(Relaxed) {
             std::thread::sleep(TICK);
             LINK.notes().lines().for_each(|n| self.note(n));
@@ -762,6 +763,15 @@ impl App {
 
             let mut s = self.lock();
             self.look_where(&mut s);
+            // (a project of a DAW may have left a bank or a capture here: it is seen within 2 s)
+            ticks = ticks.wrapping_add(1);
+            if ticks % 4 == 0 && s.job.is_none() && !s.settings.version.is_empty() {
+                let (banks, captures) = (self.store.banks(&s.settings.version), self.store.nams());
+                if (&s.banks, &s.captures) != (&banks, &captures) {
+                    (s.banks, s.captures) = (banks, captures);
+                    self.tell(&mut s);
+                }
+            }
             let on = matches!(s.now, Now::On(_));
             let ready = s.firmware.is_some();
             let load = LINK.load_now();

@@ -261,6 +261,8 @@ impl App {
             if let Some(m) = memory {
                 // (a file had that name: there is nothing to check in it)
                 keep::save(&self.store.bank(&half, &bank), &carry(m, start)?)?;
+                // (and the captures that it still has to give)
+                let _ = std::fs::copy(self.store.captures_of(from, &bank), self.store.captures_of(&half, &bank));
                 some = true;
             }
         }
