@@ -39,6 +39,8 @@ mod install;
 mod pedals;
 #[path = "app/plugin.rs"]
 mod plugin;
+
+mod presets;
 #[path = "app/real.rs"]
 mod real;
 #[path = "app/units.rs"]
@@ -109,6 +111,8 @@ pub struct App {
     saving: Mutex<()>,
     /// The multi-effects in use (`units`).
     units: Mutex<units::Units>,
+    /// The presets of the banks, by name (`presets`).
+    presets: Mutex<presets::Index>,
 }
 
 struct State {
@@ -276,6 +280,7 @@ impl App {
             sound: Mutex::new(None),
             saving: Mutex::new(()),
             units: Mutex::default(),
+            presets: Mutex::default(),
             news: Condvar::new(),
             guard: Guard::new(store.file(GUARD)),
             state: Mutex::new(State {

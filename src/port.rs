@@ -178,16 +178,15 @@ impl Port {
     /// its editor's lines, and only what differs.
     pub fn go(&self, to: At) {
         let mut s = self.lock();
-        if !s.follow {
-            return; // (there is no pedal in that place)
+        if s.follow {
+            s.ask_for(to); // (else there is no pedal in that place)
         }
-        // (what is still to be said is asked for with it)
-        let was = s.go.as_ref().filter(|go| go.step != Step::Said).map_or([-1; 2], |go| go.to);
-        let to = [0, 1].map(|i| if to[i] >= 0 { to[i] } else { was[i] });
-        let lines = [("PLOAD", to[0]), ("SNAP", to[1])].map(|(what, n)| format!("{what} {n}\n").into_bytes());
-        s.go = Some(Go { to, lines, step: Step::Ask, blocks: 0 });
     }
 
+    /// The same for one that is on, whether it is followed or not.
+    pub fn jump(&self, to: At) {
+        self.lock().ask_for(to);
+    }
     /// It is on, and still on its way to where it was asked to go.
     pub fn going(&self) -> bool {
         let s = self.lock();
@@ -401,7 +400,7 @@ impl Port {
                 pedal.hear(Say::Open(true));
             }
             pedal.hear(Say::Where);
-        } else if !s.follow && s.open && s.user == 0 {
+        } else if !s.follow && s.open && s.user == 0 && s.go.is_none() {
             s.open = false;
             pedal.hear(Say::Open(false));
         }
@@ -443,6 +442,14 @@ impl Port {
 }
 
 impl State {
+    fn ask_for(&mut self, to: At) {
+        // (what is still to be said is asked for with it)
+        let was = self.go.as_ref().filter(|go| go.step != Step::Said).map_or([-1; 2], |go| go.to);
+        let to = [0, 1].map(|i| if to[i] >= 0 { to[i] } else { was[i] });
+        let lines = [("PLOAD", to[0]), ("SNAP", to[1])].map(|(what, n)| format!("{what} {n}\n").into_bytes());
+        self.go = Some(Go { to, lines, step: Step::Ask, blocks: 0 });
+    }
+
     /// The next step towards where it was asked to go (`go`), between its editor's lines and never inside one.
     fn take_there(&mut self, pedal: &mut impl Device) {
         let Some(go) = &mut self.go else { return };

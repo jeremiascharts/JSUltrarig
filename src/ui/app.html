@@ -8,7 +8,7 @@
 
 <header id="bar" hidden>
   <nav id="pedals" aria-label="Pedaleras"></nav>
-  <button id="add" class="quiet" aria-label="Añadir pedalera" title="Añadir otra pedalera: 16 bloques más, otra captura y su propia memoria"><svg viewBox="0 0 11 11"><path d="M5.5 0.5 V10.5 M0.5 5.5 H10.5"/></svg><span>Añadir pedalera</span></button>
+  <button id="add" class="quiet" aria-label="Añadir pedalera" title="Añadir otra pedalera: 16 bloques más y su propia memoria. Para más capturas basta con «NAM»"><svg viewBox="0 0 11 11"><path d="M5.5 0.5 V10.5 M0.5 5.5 H10.5"/></svg><span>Añadir pedalera</span></button>
   <div id="route" class="choice" role="radiogroup" aria-label="Cómo se conectan las pedaleras" hidden>
     <button role="radio" data-mode="series" title="La salida de cada pedalera entra en la siguiente">Serie</button>
     <button role="radio" data-mode="parallel" title="La guitarra entra en todas a la vez y sus salidas se suman">Paralelo</button>
@@ -18,6 +18,7 @@
   <div class="fader" id="gain" data-name="Entrada" data-low="-20" data-high="20" data-home="0"></div>
   <div class="fader" id="volume" data-name="Salida" data-low="-60" data-high="0" data-home="-12"></div>
   <button id="health" title="Retardo de la guitarra a los altavoces"></button>
+  <button id="presets-open" class="quiet" aria-expanded="false" aria-controls="presets-panel" title="Los presets de todos tus bancos">Presets</button>
   <button id="nam" class="quiet" aria-expanded="false" aria-controls="slots-panel" title="Tus capturas NAM, antes de la pedalera">NAM</button>
   <button id="settings" class="quiet" aria-expanded="false" aria-controls="sheet">Ajustes</button>
 </header>
@@ -120,12 +121,24 @@
   <p id="about" class="small"></p>
 </aside>
 
+<aside id="presets-panel" aria-labelledby="presets-title" hidden>
+  <header>
+    <h2 id="presets-title">Presets</h2>
+    <button id="presets-close" class="quiet">Cerrar</button>
+  </header>
+  <input type="text" id="presets-find" placeholder="Buscar por nombre o por banco" aria-label="Buscar un preset" spellcheck="false">
+  <div id="presets"></div>
+  <p id="presets-state" class="small" role="status"></p>
+  <button id="presets-more" class="main">+ 32 presets más</button>
+  <p class="small">Cada banco son 32 presets, y puedes tener los que quieras. Los nombres y lo que suena se guardan en el editor.</p>
+</aside>
+
 <aside id="slots-panel" aria-labelledby="slots-title" hidden>
   <header>
     <h2 id="slots-title">Capturas NAM</h2>
     <button id="slots-close" class="quiet">Cerrar</button>
   </header>
-  <p class="small">La guitarra pasa por ellas, de arriba abajo, antes de entrar en la pedalera que estás viendo. La captura de cada ranura es la misma en todos los presets.</p>
+  <p class="small">La guitarra pasa por ellas, de arriba abajo, antes de entrar en la pedalera que estás viendo.</p>
   <div id="follow-block">
     <label class="check"><input type="checkbox" id="follow">Cambiar con el preset y la escena</label>
     <p id="follow-text" class="small" role="status"></p>

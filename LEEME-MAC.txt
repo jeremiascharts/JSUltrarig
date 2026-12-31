@@ -69,11 +69,12 @@ principio. Su licencia no permite cambiar los topes, así que la app los supera 
 
 - Bancos, todos los que quieras. Cada uno es una memoria entera: 32 presets más, con sus
   capturas y sus cajas. Haz clic en el nombre del banco, arriba a la izquierda, para crear,
-  duplicar, renombrar o importar.
+  duplicar, renombrar o importar. «Presets», arriba, junta los de todos los bancos por su nombre,
+  con un buscador: un clic y suena, sea del banco que sea. «+ 32 presets más» hace un banco.
 
 - Varias pedaleras a la vez, tantas como hilos tenga el procesador menos una. Pulsa «Añadir
   pedalera», arriba, o «Seguir en otra» en el aviso que sale al llenar la cadena. Cada una suma 16
-  bloques, otra captura y su propia memoria.
+  bloques y su propia memoria. Para tener varias capturas NAM no hace falta: mira más abajo.
     Serie:     la salida de una entra en la siguiente, en mono. Deja los efectos en estéreo para
                la última, o pon en «Mono» los presets de las anteriores (junto al tempo, en su
                editor).
@@ -91,10 +92,9 @@ principio. Su licencia no permite cambiar los topes, así que la app los supera 
 
 TUS CAPTURAS NAM, FUERA DE LA PEDALERA
 
-El botón «NAM» de arriba abre las ranuras de la pedalera que estás viendo. La guitarra pasa por sus
-capturas, de arriba abajo, antes de entrar en la pedalera: varios pedales y amplis seguidos, si el
-procesador puede. Son de la app, no de UltraRig: la captura de cada ranura es la misma en todos
-los presets.
+El botón «NAM» de arriba abre las capturas del preset que está sonando. La guitarra pasa por ellas,
+de arriba abajo, y luego por los bloques de UltraRig: varios pedales y amplis seguidos, si el
+procesador puede, sin otra pedalera y sin más retardo. Son de la app, no de UltraRig.
 
 - «Cargar un .nam», o arrastra los archivos a ese panel. Valen los .nam A1 y A2 a 48 kHz.
 - De cada una: «Activa», «Entrada», «Salida», «Antes» (que pase antes por ella) y «Quitar».
@@ -102,14 +102,18 @@ los presets.
   tras otra con «‹» y «›», o pulsa «Otro archivo…».
 - «Puerta de ruido»: calla las capturas cuando no tocas. Si se oye ruido, sube el «Umbral»; si te
   corta las notas, bájalo.
-- «Cambiar con el preset y la escena»: cada preset y escena recuerda qué ranuras suenan, su entrada,
-  su salida y la puerta. Lo que cambies en la escena 1 vale para todo el preset, menos las escenas
-  que hayas cambiado; los presets que no has tocado usan lo que había antes de marcarla. Si la
-  desmarcas, eso vuelve a sonar en todos; al marcarla otra vez, cada uno recupera lo suyo. Se
-  recuerdan por el número del preset: si en el editor lo mueves o lo copias, no van con él.
+- Cada preset y escena recuerda qué capturas suenan, cuál es cada una, su entrada, su salida y la
+  puerta. Una captura nueva suena donde la añades: en ese preset (desde la escena 2, sólo en esa
+  escena); sin preset, en todos. Lo que cambies en la escena 1 vale para todo el preset, menos las
+  escenas que hayas cambiado. Se recuerdan por el número del preset: si en el editor lo mueves o lo
+  copias, no van con él.
+- Si quieres las mismas capturas en todos los presets, desmarca «Cambiar con el preset y la
+  escena»: las que pusiste en un preset y están sonando siguen sonando, y lo que cambies así vale
+  para todos. Al marcarla otra vez, cada uno recupera lo suyo.
 - Si la captura dice cuánto suena, sale igual de fuerte que en el plugin oficial de NAM.
-- No hay un número máximo: lo pone tu procesador. Si se oyen cortes, apaga o quita alguna, o añade
-  otra pedalera y ponle las que sobran: cada pedalera usa su propio núcleo.
+- No hay un número máximo: lo pone tu procesador. Las de todos los presets quedan cargadas, así que
+  cambiar de preset no lee nada del disco. Si se oyen cortes, apaga alguna en ese preset
+  («Quitar» la saca de todos).
 - Si el preset de UltraRig ya lleva amplificador, apágalo: si no, suenan los dos seguidos.
 
 

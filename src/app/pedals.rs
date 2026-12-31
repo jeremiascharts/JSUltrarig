@@ -9,7 +9,7 @@ use crate::{
     port::{At, Device, Port, Say},
     rack::Player,
     rig::Rig,
-    settings::{Left, Nam, PerPreset},
+    settings::{Left, Nam, PerPreset, Pick},
 };
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
@@ -129,18 +129,37 @@ struct Plays {
     bank: String,
 }
 
-/// A NAM slot, and why it isn't playing if it can't.
+/// A NAM slot.
 struct Capture {
     id: usize,
     its: Nam,
-    error: String,
+    /// Its files as they were last read, all of them, so that going from one preset to another reads nothing.
+    // shortcut: those of every bank; with dozens in one slot, read only those of the bank that is on.
+    read: Vec<Read>,
     /// What the automation of the project that it is in says of its switch. It isn't saved.
     daw: Option<bool>,
 }
+/// One of them: the number by which it plays, and why it can't if it can't.
+struct Read {
+    number: usize,
+    file: String,
+    error: String,
+}
 impl Capture {
-    /// `set`, as the project has it: over what is remembered, and never in its place.
-    fn asked(&self, set: nam::Set) -> nam::Set {
-        nam::Set { on: self.daw.unwrap_or(set.on), ..set }
+    /// `pick`, with the switch as the project has it: over what is remembered, and never in its place.
+    fn asked(&self, mut pick: Pick) -> Pick {
+        pick.set.on = self.daw.unwrap_or(pick.set.on);
+        pick
+    }
+    /// What has been read does `now`: its file plays, and the others don't. Nothing changes while its file is
+    /// still to be read.
+    fn play(&self, place: usize, now: &Pick, orders: &Sender<Order<On>>) {
+        if self.read.iter().any(|r| r.file == now.file) {
+            for r in &self.read {
+                let set = nam::Set { on: now.set.on && r.file == now.file, ..now.set };
+                let _ = orders.send(Order::NamSet(place, r.number, set));
+            }
+        }
     }
 }
 
@@ -158,6 +177,8 @@ pub struct Pedal {
     at: At,
     /// Its chain is that of the one before it, going on.
     chain: bool,
+    /// The preset in `at` was picked from the list: it is loaded as it is switched on, even the first.
+    chosen: bool,
     /// The NAM captures at its input, and the last time they were read.
     nam: Vec<Capture>,
     reading: usize,
@@ -176,11 +197,11 @@ impl Pedal {
         let nam = self.nam.iter().map(|c| c.its.clone()).collect();
         Left { bank: self.bank.clone(), level, pan, late, at, chain, nam, follow, gate: self.gate.clone() }
     }
-    /// What one of its captures has for where it is now; what it does there; and what their gate does.
-    fn has(&self, c: &Capture) -> nam::Set {
-        c.its.set.get(self.follow, &self.bank, self.at)
+    /// What one of its slots has for where it is now; what it does there; and what their gate does.
+    fn has(&self, c: &Capture) -> Pick {
+        c.its.picks.get(self.follow, &self.bank, self.at)
     }
-    fn does(&self, c: &Capture) -> nam::Set {
+    fn does(&self, c: &Capture) -> Pick {
         c.asked(self.has(c))
     }
     fn gate_does(&self) -> nam::Gate {
@@ -189,13 +210,14 @@ impl Pedal {
     /// Its captures and their gate do what they are to where it is now.
     fn sync(&self, orders: &Sender<Order<On>>) {
         for c in &self.nam {
-            let _ = orders.send(Order::NamSet(self.place, c.id, self.does(c)));
+            c.play(self.place, &self.does(c), orders);
         }
         let _ = orders.send(Order::NamGate(self.place, self.gate_does()));
     }
     /// The files of its captures that nothing is wrong with.
     pub fn playing(&self) -> impl Iterator<Item = String> + '_ {
-        self.nam.iter().filter(|c| c.error.is_empty()).map(|c| c.its.file.clone())
+        let read = self.nam.iter().flat_map(|c| &c.read);
+        read.filter(|r| r.error.is_empty()).map(|r| r.file.clone())
     }
     /// `again`: how many times a version was installed over itself. Its page isn't the one it was.
     pub fn seen(&self, (url, version): &(String, String), again: usize) -> Value {
@@ -215,10 +237,11 @@ impl Pedal {
             "follow": self.follow,
             "gate": { "on": gate.on, "db": gate.db },
             "nam": self.nam.iter().map(|c| {
-                let name = c.its.file.strip_suffix(".nam").unwrap_or(&c.its.file);
-                let set = self.does(c);
-                json!({ "id": c.id, "file": c.its.file, "name": name, "on": set.on, "in": set.input, "out": set.output,
-                        "error": c.error })
+                let Pick { file, set } = self.does(c);
+                let name = file.strip_suffix(".nam").unwrap_or(&file);
+                let error = c.read.iter().find(|r| r.file == file).map_or("", |r| &r.error);
+                json!({ "id": c.id, "file": file, "name": name, "on": set.on, "in": set.input, "out": set.output,
+                        "error": error, "varies": !c.its.picks.banks.is_empty() })
             }).collect::<Vec<_>>(),
         })
     }
@@ -290,7 +313,7 @@ impl State {
     fn rename_memory(&mut self, from: &str, to: &str, stays: bool) {
         for p in &mut self.pedals {
             p.gate.rename(from, to, stays);
-            p.nam.iter_mut().for_each(|c| c.its.set.rename(from, to, stays));
+            p.nam.iter_mut().for_each(|c| c.its.picks.rename(from, to, stays));
         }
     }
 }
@@ -402,7 +425,7 @@ impl App {
             }
         }
         let id = s.number();
-        let nam: Vec<_> = left.nam.into_iter().map(|its| Capture { id: s.number(), its, error: String::new(), daw: None }).collect();
+        let nam: Vec<_> = left.nam.into_iter().map(|its| Capture { id: s.number(), its, read: Vec::new(), daw: None }).collect();
         let captures = !nam.is_empty();
         s.pedals.push(Pedal {
             id,
@@ -415,6 +438,7 @@ impl App {
             late: left.late,
             at: left.at,
             chain: left.chain,
+            chosen: false,
             nam,
             reading: 0,
             follow: left.follow,
@@ -444,29 +468,41 @@ impl App {
     /// Reads the captures of the pedal number `i`, and puts them at its input once they are all read.
     fn read_captures(&'static self, s: &mut State, i: usize) {
         let turn = s.number();
-        let p = &mut s.pedals[i];
-        p.reading = turn;
-        let list: Vec<_> = p.nam.iter().map(|c| (c.id, c.its.file.clone(), p.does(c))).collect();
+        s.pedals[i].reading = turn;
+        let files = |c: &Capture| c.its.files().into_iter().map(String::from).collect::<Vec<_>>();
+        let slots: Vec<_> = s.pedals[i].nam.iter().map(|c| (c.id, files(c))).collect();
+        let list: Vec<(usize, Vec<_>)> =
+            slots.into_iter().map(|(id, its)| (id, its.into_iter().map(|file| (s.number(), file)).collect())).collect();
         s.loading += 1;
         let run = move || {
-            let read: Vec<_> = list.into_iter().map(|(id, name, set)| (id, self.slot(id, &name, set))).collect();
+            let read: Vec<_> = list.into_iter().map(|(id, its)| {
+                let load = |(number, file): (usize, String)| {
+                    let slot = self.slot(number, &file, nam::Set::default());
+                    (number, file, slot)
+                };
+                (id, its.into_iter().map(load).collect::<Vec<_>>())
+            }).collect();
             let mut s = self.lock();
             s.loading -= 1;
             // (none: it has gone, or they are being read again, as they are now)
             let Some(i) = s.pedals.iter().position(|p| p.reading == turn) else { return };
             let p = &mut s.pedals[i];
             let mut chain = nam::Chain::default();
-            for (id, slot) in read {
+            for (id, its) in read {
                 let Some(c) = p.nam.iter_mut().find(|c| c.id == id) else { continue };
-                match slot {
-                    Ok(mut slot) => {
-                        // (a hand may have moved it meanwhile, or the pedal may have moved)
-                        slot.set(c.asked(c.its.set.get(p.follow, &p.bank, p.at)));
-                        chain.0.push(slot);
-                        c.error.clear();
-                    }
-                    Err(e) => c.error = e,
-                }
+                // (a hand may have moved it meanwhile, or the pedal may have moved)
+                let now = c.asked(c.its.picks.get(p.follow, &p.bank, p.at));
+                c.read = its.into_iter().map(|(number, file, slot)| {
+                    let error = match slot {
+                        Ok(mut slot) => {
+                            slot.set(nam::Set { on: now.set.on && file == now.file, ..now.set });
+                            chain.0.push(slot);
+                            String::new()
+                        }
+                        Err(e) => e,
+                    };
+                    Read { number, file, error }
+                }).collect();
             }
             chain.gate(p.gate_does());
             let _ = self.orders.send(Order::Nam(p.place, Box::new(chain)));
@@ -489,21 +525,33 @@ impl App {
         s.captures = captures;
         let i = if let Some(slot) = slot {
             let (i, k) = Self::find_nam(&s, id, slot)?;
-            s.pedals[i].nam[k].its.file = name;
+            Self::choose(&mut s.pedals[i], k, name);
             i
         } else {
             let (i, id) = (s.find(id)?, s.number());
+            if s.pedals[i].nam.is_empty() {
+                // (the first one: from now on each preset has its own captures)
+                s.pedals[i].follow = true;
+                self.ports[s.pedals[i].place].follow(true);
+                self.look_where(&mut s);
+            }
             let p = &mut s.pedals[i];
             // (one that is added to a pedal that follows plays where it is, and nowhere else)
-            let mut set = PerPreset::<nam::Set>::default();
-            set.put(p.follow, &p.bank, p.at, nam::Set { on: true, input: 0, output: 0 });
-            p.nam.push(Capture { id, its: Nam { file: name, set }, error: String::new(), daw: None });
+            let mut picks = PerPreset { base: Pick { file: name.clone(), ..Default::default() }, ..Default::default() };
+            picks.put(p.follow, &p.bank, p.at, Pick { file: name, set: nam::Set { on: true, input: 0, output: 0 } });
+            p.nam.push(Capture { id, its: Nam { picks }, read: Vec::new(), daw: None });
             i
         };
         s.number_captures(&self.orders);
         self.read_captures(&mut s, i);
         self.keep(&mut s);
         Ok(())
+    }
+
+    /// Another file in the slot number `k`, where the pedal is (in every preset if it doesn't follow them).
+    fn choose(p: &mut Pedal, k: usize, file: String) {
+        let set = p.has(&p.nam[k]).set;
+        p.nam[k].its.picks.put(p.follow, &p.bank, p.at, Pick { file, set });
     }
 
     /// Another of the captures there are goes into a slot, that keeps its settings. One that can't be played leaves
@@ -515,8 +563,14 @@ impl App {
         self.slot(0, name, nam::Set::default())?; // (tried before it takes the other's place)
         let mut s = self.lock();
         let (i, k) = Self::find_nam(&s, id, slot)?;
-        s.pedals[i].nam[k].its.file = name.into();
-        self.read_captures(&mut s, i);
+        Self::choose(&mut s.pedals[i], k, name.into());
+        // (one that is read already, for another preset, plays at once)
+        let ready = s.loading == 0 && s.pedals[i].nam[k].read.iter().any(|r| r.file == name && r.error.is_empty());
+        if ready {
+            s.pedals[i].sync(&self.orders);
+        } else {
+            self.read_captures(&mut s, i);
+        }
         self.keep(&mut s);
         Ok(())
     }
@@ -539,12 +593,12 @@ impl App {
             }
         }
         let p = &mut s.pedals[i];
-        let was = p.has(&p.nam[k]);
+        let Pick { file, set: was } = p.has(&p.nam[k]);
         let (input, output) = (input.unwrap_or(was.input), output.unwrap_or(was.output));
         let set = nam::Set { on: on.unwrap_or(was.on), input, output };
-        p.nam[k].its.set.put(p.follow, &p.bank, p.at, set);
+        p.nam[k].its.picks.put(p.follow, &p.bank, p.at, Pick { file, set });
         p.nam[k].daw = p.nam[k].daw.filter(|_| on.is_none());
-        let _ = self.orders.send(Order::NamSet(p.place, slot, p.does(&p.nam[k])));
+        p.nam[k].play(p.place, &p.does(&p.nam[k]), &self.orders);
         self.keep(&mut s);
         Ok(())
     }
@@ -567,6 +621,16 @@ impl App {
         let mut s = self.lock();
         let i = s.find(id)?;
         let p = &mut s.pedals[i];
+        if !on {
+            // (one that plays here and is off with nothing of its own, having been added in a preset, goes on
+            // playing: in all of them)
+            for k in 0..p.nam.len() {
+                let now = p.has(&p.nam[k]);
+                if now.set.on && !p.nam[k].its.picks.base.set.on {
+                    p.nam[k].its.picks.base = now;
+                }
+            }
+        }
         p.follow = on;
         self.ports[p.place].follow(on || self.in_daw());
         p.sync(&self.orders);
@@ -598,7 +662,7 @@ impl App {
         let [preset, scene] = s.pedals.first()?.at.map(|v| v + 1);
         let (mut n, mut bits) = (0, 0);
         for (p, c) in s.pedals.iter().flat_map(|p| p.nam.iter().map(move |c| (p, c))).take(8) {
-            bits |= u32::from(p.does(c).on) << n;
+            bits |= u32::from(p.does(c).set.on) << n;
             n += 1;
         }
         Some(format!("p {preset} {scene} {n} {bits}"))
@@ -637,11 +701,12 @@ impl App {
         (p.turn, p.is) = (turn, Is::Starting);
         p.text.clear();
         let (bank, at, chain, stop) = (p.bank.clone(), p.at, p.chain, p.stop.clone());
+        let chosen = std::mem::take(&mut p.chosen);
         if p.plays.is_none() {
             s.editors[p.place].1 = version.clone();
         }
         let run = move || {
-            let start = || self.switch_on(&firmware, &version, &bank, at, chain, stop);
+            let start = || self.switch_on(&firmware, &version, &bank, at, (chain, chosen), stop);
             let on = catch_unwind(AssertUnwindSafe(start));
             let on = on.unwrap_or_else(|_| Err("UltraRig hizo algo que no se esperaba.".into()));
             self.ready(Plays { turn, version, bank }, on);
@@ -660,7 +725,8 @@ impl App {
         version: &str,
         bank: &str,
         [preset, scene]: At,
-        chain: bool,
+        // (whether it goes on a chain, and whether that preset was picked: the first one is loaded only if so)
+        (chain, chosen): (bool, bool),
         stop: Arc<AtomicBool>,
     ) -> Result<On, String> {
         let hold = self.hold(version, bank, &stop)?;
@@ -676,7 +742,7 @@ impl App {
         // (one that isn't there any more: it stays in the first)
         for (what, n) in [("PLOAD", preset), ("SNAP", scene)] {
             // (a chain that goes on asks for the first too, to know whether there is one)
-            if n > 0 || chain && what == "PLOAD" {
+            if n > 0 || what == "PLOAD" && (chain || chosen) {
                 let said = rig.command(&format!("{what} {n}"))?;
                 // (nothing saved in it: it would keep most of its processor for an amp it has not)
                 if chain && said.contains("ERR PLOAD") && (n == 0 || rig.command("PLOAD 0")?.contains("ERR PLOAD")) {
@@ -920,7 +986,8 @@ impl App {
         Ok(())
     }
 
-    pub fn open_bank(&'static self, id: usize, bank: &str) -> Result<(), String> {
+    /// Another bank for a pedal; and with a `preset` (from 0), that one of it, or of the one it has.
+    pub fn open_bank(&'static self, id: usize, bank: &str, preset: Option<i32>) -> Result<(), String> {
         let mut s = self.lock();
         let i = s.find(id)?;
         if !s.banks.iter().any(|b| b == bank) {
@@ -932,17 +999,26 @@ impl App {
         let now = s.settings.version.clone();
         let p = &mut s.pedals[i];
         if p.bank == bank && p.is != Is::Failed {
-            if p.is == Is::On {
-                self.ports[p.place].again(); // (its editor had let go of it)
+            match preset {
+                None if p.is == Is::On => self.ports[p.place].again(), // (its editor had let go of it)
+                Some(n) if p.is == Is::On => self.ports[p.place].jump([n, -1]),
+                // (on its way, with another one: again, with this)
+                Some(n) => {
+                    (p.at, p.chosen) = ([n, 0], true);
+                    self.boot(&mut s, i);
+                }
+                None => {}
             }
             return Ok(());
         }
-        (p.bank, p.at) = (bank.into(), [0; 2]);
+        (p.bank, p.at, p.chosen) = (bank.into(), [preset.unwrap_or(0), 0], preset.is_some());
         if let Some(was) = p.plays.as_ref().filter(|was| was.version == now && was.bank == bank) {
             // (it still plays: it is enough that the other one doesn't come)
             p.stop.store(true, Relaxed);
             (p.turn, p.is) = (was.turn, Is::On);
             self.ports[p.place].again(); // (the same)
+            preset.iter().for_each(|n| self.ports[p.place].jump([*n, -1]));
+            p.chosen = false;
             self.look_where(&mut s);
             s.pedals[i].sync(&self.orders);
             self.keep(&mut s);
@@ -1153,10 +1229,13 @@ mod tests {
         let port = Port::new();
         port.exchange(&mut Moved);
         let set = |on| nam::Set { on, input: 0, output: 0 };
-        let mut its = PerPreset { base: set(true), ..Default::default() };
-        its.put(true, "A", [1, 0], set(false));
+        let pick = |file: &str| Pick { file: file.into(), set: set(true) };
+        let mut picks = PerPreset { base: pick("a.nam"), ..Default::default() };
+        picks.put(true, "A", [1, 0], pick("b.nam"));
         let gate = PerPreset { base: nam::Gate { on: true, db: -50 }, ..Default::default() };
-        let capture = Capture { id: 7, its: Nam { file: "a.nam".into(), set: its }, error: String::new(), daw: None };
+        let read = |number, file: &str| Read { number, file: file.into(), error: String::new() };
+        let read = vec![read(7, "a.nam"), read(8, "b.nam")];
+        let capture = Capture { id: 6, its: Nam { picks }, read, daw: None };
         let mut pedals = [Pedal {
             id: 1,
             place: 0,
@@ -1168,6 +1247,7 @@ mod tests {
             late: 0,
             at: [0, 0],
             chain: false,
+            chosen: false,
             nam: vec![capture],
             reading: 0,
             follow: true,
@@ -1179,7 +1259,9 @@ mod tests {
         let (orders, sent) = std::sync::mpsc::channel();
         assert!(moves(&mut pedals, &[&port], &orders));
         let told: Vec<_> = sent.try_iter().collect();
-        assert!(matches!(told[..], [Order::NamSet(0, 7, s), Order::NamGate(0, g)] if s == set(false) && g.on));
+        // (the preset it is at has another file in that slot: it plays, and the one before doesn't)
+        assert!(matches!(told[..], [Order::NamSet(0, 7, a), Order::NamSet(0, 8, b), Order::NamGate(0, g)]
+            if a == set(false) && b == set(true) && g.on));
         assert!(!moves(&mut pedals, &[&port], &orders) && sent.try_recv().is_err(), "where it was: nothing to tell");
     }
 }

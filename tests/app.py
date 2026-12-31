@@ -566,15 +566,59 @@ CAPTURE = json.dumps({"version": "0.5.4", "architecture": "Linear", "sample_rate
 
 
 @test
+def every_bank_s_presets_are_listed_by_name_and_any_of_them_is_a_click_away(a):
+    a.publish()
+    a.open()
+    a.install()
+    id = a.on(1)["pedals"][0]["id"]
+    bank = a.state["pedals"][0]["bank"]
+    a.order(0, "PSAVE 0 Uno", "PSAVE 5 Dos", "LVL")    # (with no editor, nothing else asks where it is)
+    def banks():
+        end = time.time() + 30
+        while True:
+            said = a.do("presets")
+            if said["banks"] and all(b["presets"] is not None for b in said["banks"]) and not said["reading"]:
+                return {b["bank"]: b["presets"] for b in said["banks"]}
+            assert time.time() < end, said
+            time.sleep(0.1)
+    def there(bank, preset):
+        at = lambda s: (s["pedals"][0]["state"], s["pedals"][0]["bank"], s["pedals"][0]["at"][0])
+        a.until(lambda s: at(s) == ("on", bank, preset), why=(bank, preset))
+    a.written(f"alpha15/bancos/{bank}.banco")
+    a.until(lambda s: s["pedals"][0]["at"][0] == 5)
+    assert banks() == {bank: [[0, "Uno"], [5, "Dos"]]}
+    # of the bank it has, without switching it on again
+    was = a.times(0)
+    a.good("preset/open", pedal=id, bank=bank, preset=0)
+    there(bank, 0)
+    a.good("preset/open", pedal=id, bank=bank, preset=5)
+    there(bank, 5)
+    assert a.times(0) == was
+    # of another one; and back, to the first, though the second was the last there
+    a.good("bank/new", pedal=id, name="Otro")
+    a.on(1)
+    assert banks()["Otro"] == []
+    a.good("preset/open", pedal=id, bank=bank, preset=0)
+    there(bank, 0)
+    a.bad("preset/open", "No hay ese preset", pedal=id, bank=bank, preset=32)
+    a.bad("preset/open", "ya no está", pedal=id, bank="Nada", preset=0)
+
+
+@test
 def the_captures_and_their_gate_change_with_the_preset_and_the_scene(a):
     a.publish()
     a.open()
     a.install()
     id = a.on(1)["pedals"][0]["id"]
+    a.order(0, "LVL")                                  # (in no preset: what is added there is in all)
+    a.until(lambda s: s["pedals"][0]["at"][0] == -1)
     for name in "Plexi", "Limpio":
         assert a.send("nam/load", CAPTURE, pedal=id, name=name + ".nam")["ok"]
     a.until(lambda s: s["captures"] == ["Limpio.nam", "Plexi.nam"])
     plexi, limpio = (n["id"] for n in a.state["pedals"][0]["nam"])
+    assert a.state["pedals"][0]["follow"] is True      # (from the first one, each preset has its own)
+    def files(*names):
+        a.until(lambda s: [n["name"] for n in s["pedals"][0]["nam"]] == list(names), why=names)
     a.order(0, "PSAVE 1 DOS", "PSAVE 0 UNO", "SNAPSAVE 0", "SNAPSAVE 1", "SNAP 0")
     a.good("nam/follow", pedal=id, on=True)
     # (which of the two plays, what the gate does, and where it is: there is no editor to ask, so the program does)
@@ -606,7 +650,9 @@ def the_captures_and_their_gate_change_with_the_preset_and_the_scene(a):
     # one more plays where it is added, and nowhere else
     assert a.send("nam/load", CAPTURE, pedal=id, name="Tercera.nam")["ok"]
     there([1, -1], [True, False, True])
+    files("Plexi", "Otra", "Tercera")
     go("PLOAD 0", [0, 0], [False, True, False])
+    files("Plexi", "Limpio", "Tercera")                 # (the other files were of the preset they were chosen in)
     # the memory goes with the bank: renamed, taken to the bin, brought back from it, and after closing
     a.good("bank/rename", pedal=id, name="Directo")
     go("SNAP 1", [0, 1], [True, True, False], True)
@@ -636,6 +682,10 @@ def the_captures_and_their_gate_change_with_the_preset_and_the_scene(a):
     go("PLOAD 0", [0, 0], [False, True, False])
     a.order(0, "PSAVE 2 TRES")                         # (one that was never touched)
     go("PLOAD 2", [2, 0], [True, True, False])
+    # one that was added in a preset goes on playing, in all of them, when it is unticked while it plays
+    go("PLOAD 1", [1, -1], [True, False, True])
+    a.good("nam/follow", pedal=id, on=False)
+    there([1, -1], [True, True, True])
 
 
 @test

@@ -1,7 +1,7 @@
 // What the app remembers from one time to the next: `datos/ajustes.json`.
 use crate::{live, nam, port::At, rack, sound::Choice};
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A pedal as it was left.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -23,12 +23,26 @@ pub struct Left {
     pub gate: PerPreset<nam::Gate>,
 }
 
-/// A NAM capture at the input of a pedal.
+/// A NAM slot at the input of a pedal: which capture is in it and what it does, in each preset.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Nam {
+    pub picks: PerPreset<Pick>,
+}
+
+impl Nam {
+    /// Every file that it has anywhere.
+    pub fn files(&self) -> BTreeSet<&str> {
+        let its = self.picks.banks.values().flat_map(BTreeMap::values);
+        its.chain([&self.picks.base]).map(|p| p.file.as_str()).collect()
+    }
+}
+
+/// The capture that is in a slot, and what it does.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Pick {
     /// The name of its file, in the folder of captures.
     pub file: String,
-    pub set: PerPreset<nam::Set>,
+    pub set: nam::Set,
 }
 
 /// What may be another thing in each preset and scene of each bank, by the bank's name. `base` is what it is where
@@ -39,12 +53,12 @@ pub struct PerPreset<T> {
     pub banks: BTreeMap<String, BTreeMap<At, T>>,
 }
 
-impl<T: Copy> PerPreset<T> {
+impl<T: Clone> PerPreset<T> {
     /// What it is where the pedal is: what was set for the scene, or else for its preset (in the first scene),
     /// or else the base. (With no scenes, a preset is at its first.)
     pub fn get(&self, follow: bool, bank: &str, [preset, scene]: At) -> T {
         let its = self.banks.get(bank).filter(|_| follow);
-        its.and_then(|b| b.get(&[preset, scene.max(0)]).or_else(|| b.get(&[preset, 0]))).copied().unwrap_or(self.base)
+        its.and_then(|b| b.get(&[preset, scene.max(0)]).or_else(|| b.get(&[preset, 0]))).unwrap_or(&self.base).clone()
     }
     /// It is set where the pedal is. With no preset, that is the base.
     pub fn put(&mut self, follow: bool, bank: &str, [preset, scene]: At, value: T) {
@@ -231,14 +245,14 @@ fn per_preset<T>(v: &Value, read: impl Fn(&Value) -> T) -> PerPreset<T> {
 }
 
 /// The other way round.
-fn written<T: Copy>(value: &PerPreset<T>, write: impl Fn(T) -> Value) -> Value {
-    let one = |(&[preset, scene], &its): (&At, &T)| {
+fn written<T>(value: &PerPreset<T>, write: impl Fn(&T) -> Value) -> Value {
+    let one = |(&[preset, scene], its): (&At, &T)| {
         let mut v = write(its);
         (v["p"], v["s"]) = (preset.into(), scene.into());
         v
     };
     let bank = |(name, all): (&String, &BTreeMap<At, T>)| (name.clone(), all.iter().map(one).collect());
-    let mut v = write(value.base);
+    let mut v = write(&value.base);
     v["presets"] = value.banks.iter().map(bank).collect::<Map<_, _>>().into();
     v
 }
@@ -259,9 +273,23 @@ impl Settings {
             db: within(&v["db"], &GATE).unwrap_or(nam::Gate::default().db),
         };
         let slot = |n: &Value| {
-            Some(Nam { file: text(&n["file"]).filter(|f| nam_file(f))?, set: per_preset(n, set) })
+            let file = text(&n["file"]).filter(|f| nam_file(f))?;
+            // (before 1.9 a slot had one file for all)
+            let pick = |v: &Value| {
+                let file = text(&v["file"]).filter(|f| nam_file(f)).unwrap_or_else(|| file.clone());
+                Pick { file, set: set(v) }
+            };
+            Some(Nam { picks: per_preset(n, pick) })
         };
         let left = |p: &Value| {
+            let nam: Vec<Nam> = p["nam"].as_array().into_iter().flatten().filter_map(slot).collect();
+            let gate = per_preset(&p["gate"], gate);
+            // (1.8 and before didn't say whether it had been chosen: with captures and nothing of its own in any
+            // preset, they are of the preset from now on, and sound as they did)
+            let follow = p["per_preset"].as_bool().unwrap_or_else(|| {
+                let own = !gate.banks.is_empty() || nam.iter().any(|n| !n.picks.banks.is_empty());
+                p["follow"].as_bool() == Some(true) || !nam.is_empty() && !own
+            });
             Some(Left {
                 bank: text(&p["bank"])?,
                 level: within(&p["level"], &LEVEL).unwrap_or(0),
@@ -269,9 +297,9 @@ impl Settings {
                 late: within(&p["late"], &LATE).unwrap_or(0),
                 at: [0, 1].map(|i| within(&p["at"][i], &AT).unwrap_or(0)),
                 chain: p["chain"].as_bool().unwrap_or(false),
-                nam: p["nam"].as_array().into_iter().flatten().filter_map(slot).collect(),
-                follow: p["follow"].as_bool().unwrap_or(false),
-                gate: per_preset(&p["gate"], gate),
+                nam,
+                follow,
+                gate,
             })
         };
         let known = |(name, k): (&String, &Value)| {
@@ -318,15 +346,14 @@ impl Settings {
     pub fn file(&self) -> Vec<u8> {
         let known = |(name, k): (&String, &Known)| (name.clone(), json!({ "delay": k.delay, "sum": k.sum }));
         let slot = |n: &Nam| {
-            let mut v = written(&n.set, |s| json!({ "on": s.on, "in": s.input, "out": s.output }));
-            v["file"] = n.file.clone().into();
-            v
+            written(&n.picks, |p| json!({ "file": p.file, "on": p.set.on, "in": p.set.input, "out": p.set.output }))
         };
         let left = |p: &Left| {
             let nam = p.nam.iter().map(slot).collect::<Vec<_>>();
             let gate = written(&p.gate, |g| json!({ "on": g.on, "db": g.db }));
+            // ("follow" is for the versions before 1.9)
             json!({ "bank": p.bank, "level": p.level, "pan": p.pan, "late": p.late, "at": p.at, "chain": p.chain,
-                    "nam": nam, "follow": p.follow, "gate": gate })
+                    "nam": nam, "follow": p.follow, "per_preset": p.follow, "gate": gate })
         };
         let v = json!({
             "version": self.version,
@@ -356,6 +383,10 @@ impl Settings {
 mod tests {
     use super::*;
 
+    fn pick(file: &str, on: bool, input: i32, output: i32) -> Pick {
+        Pick { file: file.into(), set: nam::Set { on, input, output } }
+    }
+
     #[test]
     fn they_come_back_as_they_were_written() {
         let s = Settings {
@@ -371,11 +402,9 @@ mod tests {
                     at: [-1, 0],
                     chain: true,
                     nam: vec![Nam {
-                        file: "Plexi «lead».nam".into(),
-                        set: PerPreset {
-                            base: nam::Set { on: false, input: -20, output: 20 },
-                            banks: [("Ñandú «1»".into(), [([31, 3], nam::Set { on: true, input: 1, output: 2 })].into())]
-                                .into(),
+                        picks: PerPreset {
+                            base: pick("Plexi «lead».nam", false, -20, 20),
+                            banks: [("Ñandú «1»".into(), [([31, 3], pick("Otra.nam", true, 1, 2))].into())].into(),
                         },
                     }],
                     follow: true,
@@ -428,9 +457,9 @@ mod tests {
             "card":null,"input":-3,"output":9999,"buffer":99999,"reserve":-1,"gain":21,"volume":"alto",
             "midi":[],"first":0,"check":2,"looked":-4,"window":[1,2,3,4],
             "units":{"GT":{"on":1,"input":999,"midi":7,"channel":17,"take_program":128,"cc":-1,"bank":3},"x":3}}"#;
-        let on = nam::Set { on: true, input: 0, output: 0 };
         let banks = ["a", "z"].map(|b| (b.into(), BTreeMap::new())).into();
-        let b = Nam { file: "b.nam".into(), set: PerPreset { base: on, banks } };
+        let b = Nam { picks: PerPreset { base: pick("b.nam", true, 0, 0), banks } };
+        // (banks with nothing in them count as something of its own: nothing is followed by itself)
         let a = Left { bank: "a".into(), nam: vec![b], ..Default::default() };
         let units = ["GT", "x"].map(|card| (card.to_string(), Unit::default())).into();
         let but = Settings { pedals: vec![a], units, ..Default::default() };
@@ -441,13 +470,19 @@ mod tests {
     }
 
     #[test]
-    fn those_of_1_6_are_read_with_nothing_that_follows_a_preset() {
+    fn those_of_1_6_sound_as_they_did_and_are_of_the_preset_from_now_on() {
         let old = r#"{"version":"alpha15","pedals":[{"bank":"Principal","level":-3,"pan":0,"late":0,"at":[4,1],
             "chain":false,"nam":[{"file":"Plexi.nam","on":false,"in":2,"out":-3}]}],"first":false}"#;
         let [pedal] = &Settings::read(old.as_bytes()).pedals[..] else { panic!() };
-        let set = PerPreset { base: nam::Set { on: false, input: 2, output: -3 }, ..Default::default() };
-        assert_eq!(pedal.nam, [Nam { file: "Plexi.nam".into(), set }]);
-        assert_eq!((pedal.at, pedal.follow, &pedal.gate), ([4, 1], false, &PerPreset::default()));
+        let picks = PerPreset { base: pick("Plexi.nam", false, 2, -3), ..Default::default() };
+        assert_eq!(pedal.nam, [Nam { picks }]);
+        assert_eq!((pedal.at, pedal.follow, &pedal.gate), ([4, 1], true, &PerPreset::default()));
+        // unticked in 1.8 with presets of their own, or unticked in this one: they stay the same in all
+        let said = |pedal: &str| Settings::read(format!(r#"{{"pedals":[{{"bank":"a",{pedal}}}]}}"#).as_bytes()).pedals[0].follow;
+        let nam = r#""nam":[{"file":"P.nam","presets":{"a":[{"p":1,"s":0}]}}]"#;
+        assert!(!said(&format!(r#"{nam},"follow":false"#)) && said(&format!(r#"{nam},"follow":true"#)));
+        assert!(!said(r#""nam":[{"file":"P.nam"}],"follow":false,"per_preset":false"#));
+        assert!(!said(r#""follow":false"#), "with no captures there is nothing to follow");
     }
 
     #[test]

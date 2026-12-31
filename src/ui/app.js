@@ -357,7 +357,7 @@ function letGo(panel) {
 // (the same after a click in the bar that opens nothing: space would press it again. Whoever got
 // there with Tab stays there)
 $("bar").addEventListener("click", e => {
-  if (e.detail && !menuOf && $("sheet").hidden && $("slots-panel").hidden && !$("ask").open) toEditor();
+  if (e.detail && !menuOf && $("sheet").hidden && $("slots-panel").hidden && $("presets-panel").hidden && !$("ask").open) toEditor();
 });
 
 function closeMenu() { menuOf = 0; letGo($("menu")) }
@@ -401,7 +401,7 @@ function menuItems(pedal) {
   };
   const inside = [
     ...banks, make("hr"),
-    item("Banco nuevo", () => named("Banco nuevo", "Un banco son 32 presets más, con sus propias capturas y cajas.", "Crear", freeName("Banco"), "bank/new")),
+    item("Banco nuevo", () => newBank(pedal.id)),
     item("Duplicar este banco", () => named("Duplicar el banco", "", "Duplicar", freeName(pedal.bank), "bank/copy")),
     item("Cambiarle el nombre", () => named("Cambiar el nombre", "", "Cambiar", pedal.bank, "bank/rename")),
     item("Importar un banco", () => pick(".flash,.banco", false, async files => {
@@ -431,6 +431,11 @@ function menuItems(pedal) {
   return inside;
 }
 
+async function newBank(id) {
+  const name = await ask("Banco nuevo", "Un banco son 32 presets más, con sus propias capturas y cajas.", "Crear", { value: freeName("Banco") });
+  if (name) change([id], "bank/new", { pedal: id, name });
+}
+
 function freeName(base) {
   const root = base.replace(/ \d+$/, "");
   for (let n = 2; ; n++) if (!state.banks.includes(`${root} ${n}`)) return `${root} ${n}`;
@@ -440,7 +445,7 @@ function freeName(base) {
 
 // (`swap`: the other panel is taking its place, and the focus stays where it is)
 function openSheet(open, swap = false) {
-  if (open) { openSlots(false, true); $("sheet").hidden = false }
+  if (open) { openSlots(false, true); openPresets(false, true); $("sheet").hidden = false }
   else if (swap) $("sheet").hidden = true;
   else letGo($("sheet"));
   $("settings").setAttribute("aria-expanded", open);
@@ -449,11 +454,94 @@ function openSheet(open, swap = false) {
 $("settings").onclick = $("health").onclick = () => openSheet($("sheet").hidden);
 $("sheet-close").onclick = () => openSheet(false);
 
+/* ---- the presets of all the banks ---- */
+
+let banksListed = [], reading = false, listedAs = "", next = 0;
+
+const plain = text => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+const presetName = n => `${Math.floor(n / 4) + 1}${"ABCD"[n % 4]}`;
+
+/** They are asked for while the panel is in sight: what is saved in the editor shows up by itself. */
+async function readPresets() {
+  clearTimeout(next);
+  const answer = await send("presets");
+  if ($("presets-panel").hidden) return;
+  if (!answer.error) [banksListed, reading] = [answer.banks, answer.reading];
+  renderPresets();
+  next = setTimeout(readPresets, reading ? 500 : 2000);
+}
+
+function renderPresets() {
+  const find = plain($("presets-find").value.trim()), pedal = state.pedals.find(p => p.id === front);
+  // (only when something is different: it isn't taken from under the one who is on it)
+  const as = JSON.stringify([banksListed, reading, find, pedal?.bank, pedal?.at[0]]);
+  if (as === listedAs) return;
+  listedAs = as;
+  const had = document.activeElement?.dataset.key;
+  $("presets").replaceChildren(...banksListed.flatMap(({ bank, presets }) => {
+    const all = plain(bank).includes(find);
+    const found = (presets || []).filter(([n, name]) => all || plain(`${presetName(n)} ${name}`).includes(find));
+    if (find && !all && !found.length) return [];
+    const rows = found.map(([n, name]) => {
+      const here = bank === pedal?.bank && n === pedal?.at[0];
+      const row = make("button", { onclick: () => goPreset(bank, n) },
+        make("span", { className: "small", textContent: presetName(n) }), make("span", { className: "name", textContent: name }));
+      row.dataset.key = `${bank}/${n}`;
+      if (here) row.setAttribute("aria-current", "true");
+      return row;
+    });
+    const none = presets === false ? "No se pudo leer." : presets === null ? "Leyendo…" : presets.length ? "" : "Sin presets guardados.";
+    return [make("h3", { textContent: bank }), ...rows, ...none ? [make("p", { className: "small", textContent: none })] : []];
+  }));
+  $("presets-state").textContent = !find || $("presets").childElementCount ? "" : reading ? "Leyendo los bancos…" : "Ningún preset se llama así.";
+  if (had) $("presets").querySelector(`[data-key="${CSS.escape(had)}"]`)?.focus();
+}
+
+/** To a preset of any bank, on the pedal in sight. */
+async function goPreset(bank, preset) {
+  // (a bank that another pedal has is played there)
+  const has = state.pedals.find(p => p.bank === bank);
+  if (has && has.id !== front) show(has.id);
+  const id = has?.id ?? front, pedal = state.pedals.find(p => p.id === id);
+  // (the one that is playing: nothing to load, nor to ask)
+  if (!pedal || pedal.state === "on" && pedal.bank === bank && pedal.at[0] === preset) return;
+  const body = { pedal: id, bank, preset };
+  if (pedal.bank !== bank || pedal.state === "failed") return change([id], "preset/open", body);
+  // (of the bank it has: its editor goes on, and only what hasn't been saved is asked about)
+  if (await saved(id)) send("preset/open", body);
+}
+
+function openPresets(open, swap = false) {
+  if (open) {
+    if (!$("sheet").hidden) openSheet(false, true);
+    openSlots(false, true);
+    if (menuOf) closeMenu();
+    $("presets-panel").hidden = false;
+    listedAs = "";
+    renderPresets();
+    readPresets();
+  }
+  else {
+    clearTimeout(next);
+    if (swap) $("presets-panel").hidden = true;
+    else if (!$("presets-panel").hidden) letGo($("presets-panel"));
+  }
+  $("presets-open").setAttribute("aria-expanded", open);
+}
+$("presets-open").onclick = () => {
+  openPresets($("presets-panel").hidden);
+  if (!$("presets-panel").hidden) $("presets-find").focus();
+};
+$("presets-close").onclick = () => openPresets(false);
+$("presets-find").oninput = renderPresets;
+$("presets-more").onclick = () => newBank(front);
+
 /* ---- the NAM captures at a pedal's input ---- */
 
 function openSlots(open, swap = false) {
   if (open) {
     if (!$("sheet").hidden) openSheet(false, true);
+    openPresets(false, true);
     if (menuOf) closeMenu();
     $("slots-panel").hidden = false;
     renderSlots();
@@ -515,7 +603,8 @@ function slot(pedal, s, first, k) {
   up.title = "Que la guitarra pase antes por esta";
   const quit = make("button", { className: "quiet", textContent: "Quitar", data: { "data-what": "remove", "aria-label": `Quitar ${s.name}` } });
   quit.onclick = async () => {
-    if (!state.pedals.find(p => p.id === pedal.id)?.follow || await ask(`¿Quitar «${s.name}»?`, "Sale de todos los presets, y se olvida lo que cada uno recordaba de ella.", "Quitar")) its("remove");
+    // (the slot goes from every preset, with whatever each had in it: it is asked if there is something to lose)
+    if (!(state.pedals.find(p => p.id === pedal.id)?.follow || s.varies) || await ask(`¿Quitar la ranura de «${s.name}»?`, "Sale de todos los presets, con la captura y los niveles que tuviera en cada uno. Los archivos .nam se quedan.", "Quitar")) its("remove");
   };
   return make("li", { data: { "data-id": s.id } }, make("div", { className: "head" }, choice, on),
     make("div", { className: "row try" }, step("‹", -1, "prev", "Captura anterior"), step("›", 1, "next", "Captura siguiente"), other),
@@ -567,7 +656,7 @@ function renderSlots() {
 function followed({ follow, at: [preset, scene] }) {
   if (!follow) return "Ahora son iguales en todos los presets.";
   if (preset < 0) return "Sin preset: lo que cambies vale para los presets que no has tocado.";
-  const name = `Preset ${Math.floor(preset / 4) + 1}${"ABCD"[preset % 4]}`;
+  const name = `Preset ${presetName(preset)}`;
   if (scene < 0) return `${name}: lo que cambies es de este preset.`;
   return `${name}, escena ${scene + 1}: ` + (scene ? "lo que cambies es sólo de esta escena."
     : "lo que cambies vale para todo el preset, menos las escenas que hayas cambiado.");
@@ -863,6 +952,7 @@ function render() {
     renderHealth();
     renderSheet();
     renderSlots();
+    if (!$("presets-panel").hidden) renderPresets();
     gain.follow(state.sound.gain);
     volume.follow(state.sound.volume);
     if (menuOf && !$("menu").contains(document.activeElement)) renderMenu();
@@ -942,7 +1032,7 @@ addEventListener("pointerdown", e => {
 const taken = () => menuOf && document.activeElement?.tagName === "IFRAME";
 addEventListener("blur", () => { if (taken()) setTimeout(() => { if (taken()) focusMenu() }, 150) });
 addEventListener("keydown", e => {
-  if (e.key === "Escape") { if (menuOf) closeMenu(); else if (!$("ask").open) { openSheet(false); openSlots(false) } }
+  if (e.key === "Escape") { if (menuOf) closeMenu(); else if (!$("ask").open) { openSheet(false); openSlots(false); openPresets(false) } }
 });
 let over = 0;
 addEventListener("dragover", e => {

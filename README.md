@@ -14,7 +14,8 @@ Proyecto personal, independiente y sin ánimo de lucro. **No incluye nada de Ult
 | Editor oficial | Funciona, con la página de su autor sin cambios |
 | Actualizar UltraRig | La app avisa de cada versión, la descarga, la prueba y pasa los bancos. Se puede volver a la anterior |
 | Varias pedaleras a la vez, y bancos sin límite | Funcionan |
-| Ranuras NAM propias: varias capturas `.nam` por pedalera | Probadas con capturas de ejemplo. Falta oírlas con las tuyas, y medir cuántas caben en el Acer ([Ranuras NAM](#ranuras-nam)) |
+| Todos los presets en una lista, con buscador | Funciona ([Todos los presets](#todos-los-presets)) |
+| Ranuras NAM propias: varias capturas `.nam` en cada preset | Probadas con capturas de ejemplo. Falta oírlas con las tuyas, y medir cuántas caben en el Acer ([Ranuras NAM](#ranuras-nam)) |
 | Sonido en directo por ASIO | En uso en un Acer con procesador Intel y Windows 11. Con la 1.0.0, las cadenas más cargadas se cortaban allí de vez en cuando. La 1.1.0 calcula lo mismo con menos trabajo ([Velocidad](#velocidad)), y falta oírla en él |
 | Sonido en directo en el Mac | Probado con tarjetas virtuales: lo que sale vuelve con el retardo que la app declara. Falta oírlo con una de verdad |
 | Dentro de un DAW | Plugin VST3 para Windows y Mac, y Audio Unit para Mac ([Dentro de un DAW](#dentro-de-un-daw)). Probado con REAPER en los dos sistemas, y con los validadores pluginval y auval |
@@ -32,7 +33,7 @@ La app está en la [página de descargas](https://github.com/jeremiascharts/JSUl
 - **Windows** 10 u 11 de 64 bits, y una tarjeta de sonido con su controlador ASIO. Se extrae el ZIP entero y se abre `JS UltraRig.exe`. [LEEME.txt](LEEME.txt) explica los primeros pasos y qué hacer si algo no va bien. El programa no lleva firma digital: si Windows 11 tiene activado el Control inteligente de aplicaciones, no lo deja abrir.
 - **Mac** con macOS 10.13 o posterior, con procesador Intel o de Apple. Vale cualquier tarjeta que macOS reconozca, con entradas y salidas. Se abre el DMG y se arrastra «JS UltraRig» a «Aplicaciones»; con la app van el plugin y las licencias. No lleva la firma de pago de Apple, así que la primera vez hay que permitirla en los Ajustes del Sistema: [LEEME-MAC.txt](LEEME-MAC.txt) dice cómo. El editor de UltraRig necesita un navegador más nuevo que el que traen los sistemas antiguos (en general, macOS 12 y anteriores), y ahí la app lo abre en Chrome.
 
-En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedalera, con sus bancos, cómo se conectan, la entrada, la salida y el retardo total. Todo lo demás es el editor de UltraRig.
+En la barra de arriba está lo que no tiene la pedalera: una pestaña por pedalera, con sus bancos, cómo se conectan, la entrada, la salida, el retardo total, «Presets» y «NAM». Todo lo demás es el editor de UltraRig.
 
 La app guarda lo suyo en la carpeta `datos`: en Windows, a su lado; en el Mac, en `~/Library/Application Support/JS UltraRig`, o a su lado si ya hay una. La misma carpeta sirve en los dos. Sólo usa internet para buscar y descargar UltraRig, desde el GitHub de su autor, y comprueba el SHA-256 que GitHub publica de cada archivo.
 
@@ -41,7 +42,7 @@ La app guarda lo suyo en la carpeta `datos`: en Windows, a su lado; en el Mac, e
 La app trae el plugin, y lo instala el botón «Instalar el plugin» de sus Ajustes: VST3 en Windows, y VST3 y Audio Unit en el Mac. Sale entre los efectos como «JS UltraRig», con la misma ventana que la app y los editores de UltraRig dentro.
 
 - **Usa el UltraRig de la app,** así que ella tiene que estar en ese ordenador, con UltraRig instalado.
-- **Los presets, las pedaleras y sus bancos se guardan con el proyecto.** La primera vez son los de la app, y desde ahí ninguno toca los del otro. Lo que esté sin guardar en el editor no va con el proyecto.
+- **Los presets, las pedaleras y sus bancos se guardan con el proyecto.** La primera vez son los de la app, y desde ahí ninguno toca los del otro. Lo que esté sin guardar en el editor no va con el proyecto. Si los bancos y las capturas del proyecto pasan de 64 MB, avisa de que no se han podido guardar.
 - **El retardo se lo dice al DAW,** que lo descuenta. Es sólo el de UltraRig: a 48 kHz, 192 muestras (4 ms) con una pedalera, sea cual sea el búfer, y en serie cada una suma las suyas. Eso es con la alpha 15: con otra versión son las de esa versión y 64 más (1,3 ms) por pedalera en serie (en paralelo, 64 en total), porque sólo con la alpha 15 está comprobado que el sonido se puede sacar antes sin cambiar ni una muestra. Es lo que tarda un preset con captura; UltraRig tarda 64 menos (1,3 ms) sin ella, y 64 más en los primeros 17 segundos. A otra frecuencia, el plugin la convierte, y eso añade hasta 2 ms.
 - **Cada plugin es una pedalera entera** y ocupa un núcleo del procesador.
 - **Desde el DAW se automatizan** el preset, la escena y las ocho primeras capturas NAM (en el orden en que se ven, de la primera pedalera a la última), y con su mapeo MIDI se asignan a un controlador. «Sin cambio» deja la pedalera como está; con varias, el preset y la escena van a todas. Lo que el DAW active o apague de una captura se guarda en su proyecto, no en la captura, y deja de mandar al tocar su interruptor. Lo que se cambia en la ventana del plugin se ve en los parámetros (el preset y la escena, sólo si no están en «Sin cambio»), pero no se graba como automatización. Al cambiar de preset hay un silencio muy corto y se pierde lo que no esté guardado: conviene poner el cambio un poco antes.
@@ -88,7 +89,7 @@ Los topes de memoria y de bloques son constantes del firmware de UltraRig, y su 
 
 | | Una Tank-G V2 | Aquí |
 |---|---|---|
-| Presets guardados | 32 | 32 por banco, y los bancos que se quieran |
+| Presets guardados | 32 | 32 por banco, los bancos que se quieran, y todos en [una lista](#todos-los-presets) |
 | Capturas guardadas | 15 | 15 por banco |
 | Cajas guardadas | 8 | 8 por banco |
 | Bloques a la vez | 16 | 16 por pedalera |
@@ -98,13 +99,17 @@ Caben tantas pedaleras como hilos tenga el procesador, menos una. Cada una neces
 
 La cadena de UltraRig tiene dos mitades de hasta 10 bloques, y 16 como mucho entre las dos. La primera es mono. Su editor los pone todos en la segunda y a los 10 dice que está llena. Entonces la app le pide que pase a la primera los que van antes del ampli, y luego los siguientes de uno en uno, hasta el primer efecto que esté en estéreo (siempre lo están rotary, ping-pong, dual delay y las reverbs menos plate, spring y drip; coro, vibrato y delay vienen así, pero pasan si les pones «Mono»; trémolo y doubler vienen en mono), o la división que lo lleve o que sea en estéreo: hasta ahí suenan igual, muestra a muestra. Si por uno de esos quedan 15, el aviso dice que el 16 aún entra por el «+» del principio. Cuando ya no cabe ninguno, ofrece seguir en otra pedalera: la nueva recibe la salida de la anterior, en mono, no reserva procesador para un ampli que no tiene, y añade unos 5 ms. En la primera mitad un efecto suena en mono, aunque después le pongas el estéreo, y las divisiones no tienen «L / R» ni «Abierta».
 
+### Todos los presets
+
+El botón «Presets» de la barra los junta por su nombre, banco a banco, con un buscador. Un clic y suena, en la pedalera que se está viendo o en la que ya tenga ese banco: si es del banco que tiene, al momento; si es de otro, mientras se enciende sigue sonando el de antes. Si hay algo sin guardar en el editor, pregunta antes. «+ 32 presets más» hace un banco nuevo. Para saber cómo se llaman, la app enciende por dentro una pedalera con cada banco y le pregunta, una vez mientras el archivo sea el mismo.
+
 ### Ranuras NAM
 
-El botón «NAM» de la barra abre las ranuras de la pedalera que se está viendo. La guitarra pasa por sus capturas `.nam`, de arriba abajo, antes de entrar en ella. Valen las A1 y las A2 a 48 kHz, también las que UltraRig no acepta en su bloque. No hay un número máximo: lo pone el procesador. Una captura A2 gasta alrededor del 2,5 % de un núcleo de un Apple M3 (medido con una de ejemplo), y corre en el núcleo de su pedalera; con más pedaleras se reparten entre núcleos.
+El botón «NAM» de la barra abre las capturas `.nam` del preset que está sonando. La guitarra pasa por ellas, de arriba abajo, antes de entrar en la pedalera, así que en la práctica son más bloques de la misma cadena, sin otra pedalera y sin más retardo. Valen las A1 y las A2 a 48 kHz, también las que UltraRig no acepta en su bloque. No hay un número máximo: lo pone el procesador. Una captura A2 gasta alrededor del 2,5 % de un núcleo de un Apple M3 (medido con una de ejemplo), y corre en el núcleo de su pedalera; con más pedaleras se reparten entre núcleos.
 
 De cada ranura se elige qué captura es (una de las que ya has cargado, con «‹» y «›» para probarlas una tras otra, u «Otro archivo…»), si suena, la entrada, la salida y el orden. Si la captura dice cuánto suena, sale igual de fuerte que en el plugin oficial de NAM en su modo normalizado. «Puerta de ruido» calla las capturas cuando no se toca: escucha lo que entra en ellas y sólo actúa con alguna activa. Quedan en `datos/nam`, y en un DAW, dentro del proyecto. Las toca [nam-rs](https://github.com/OpenSauce/nam-rs); son código de esta app, no de UltraRig, que no se modifica.
 
-Las ranuras son de la pedalera. Con «Cambiar con el preset y la escena», cada preset y escena recuerda además qué ranuras suenan, su entrada, su salida y la puerta; la captura de cada ranura y el orden son los mismos en todos. Lo que se cambia en la escena 1 (o en un preset sin escenas) vale para todo el preset, menos las escenas con algo propio, y los presets sin nada propio usan lo que había antes de marcarla. Al desmarcarla, eso vuelve a valer para todos, y lo de cada preset se guarda para cuando se vuelva a marcar. Va con el banco al renombrarlo, copiarlo o tirarlo a la papelera, pero se recuerda por el número del preset: moverlo o copiarlo en el editor no se lo lleva. Para saber dónde está, la app lee lo que la consola de la pedalera le contesta al editor y, cuando el editor está oculto o cerrado, se lo pregunta ella (empieza unos segundos después).
+Cada preset y escena recuerda qué ranuras suenan, qué captura hay en cada una, su entrada, su salida y la puerta; las ranuras y su orden son de la pedalera. Una captura nueva suena donde se añade: en ese preset (desde la escena 2, sólo en esa escena); sin preset, en todos. Lo que se cambia en la escena 1 (o en un preset sin escenas) vale para todo el preset, menos las escenas con algo propio. Las capturas de todos los presets quedan cargadas, así que al cambiar de preset no se lee nada del disco. Al desmarcar «Cambiar con el preset y la escena», cada ranura queda como se puso para todos (las que sólo se pusieron en un preset y están sonando siguen sonando), y lo de cada preset se guarda para cuando se vuelva a marcar. Hasta la 1.8 la captura de cada ranura era la misma en todos: con las de entonces, suenan como sonaban. Va con el banco al renombrarlo, copiarlo o tirarlo a la papelera, pero se recuerda por el número del preset: moverlo o copiarlo en el editor no se lo lleva. Para saber dónde está, la app lee lo que la consola de la pedalera le contesta al editor y, cuando el editor está oculto o cerrado, se lo pregunta ella (empieza unos segundos después).
 
 ## Retardo
 

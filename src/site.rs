@@ -172,7 +172,12 @@ fn act(app: &'static App, what: &str, with: &Value) -> std::result::Result<Value
         "nam/gate" => app.set_gate(id("pedal"), with["on"].as_bool(), within(&with["db"], &settings::GATE))?,
         "nam/up" => app.up_nam(id("pedal"), id("slot"))?,
         "nam/remove" => app.remove_nam(id("pedal"), id("slot"))?,
-        "bank/open" => app.open_bank(id("pedal"), text("bank"))?,
+        "bank/open" => app.open_bank(id("pedal"), text("bank"), None)?,
+        "presets" => return Ok(app.presets()),
+        "preset/open" => {
+            let preset = with["preset"].as_u64().filter(|n| *n < 32).ok_or("No hay ese preset.")?;
+            app.open_bank(id("pedal"), text("bank"), Some(preset as i32))?
+        }
         "bank/new" => app.new_bank(id("pedal"), text("name"), None, false, None)?,
         "bank/copy" => app.copy_bank(id("pedal"), text("name"))?,
         "bank/rename" => app.rename_bank(id("pedal"), text("name"))?,

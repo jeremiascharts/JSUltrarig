@@ -281,7 +281,7 @@ impl<P: Player> Rack<P> {
             news,
             on: Vec::with_capacity(n),
             side: false,
-            // shortcut: more than all of them can be asked at once, with their captures (some sixty in each); beyond
+            // shortcut: more than all of them can be asked at once, with their captures (some sixty files in each); beyond
             // that it grows on the sound's thread. Count them if anybody gets there.
             next: VecDeque::with_capacity(64 * n + 64),
             heard: 0,
